@@ -19,6 +19,7 @@ packages = ["src/groceryassist"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # lets tests import data_pipeline
 
 [dependency-groups]
 dev = [
@@ -43,8 +44,9 @@ select = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]  # tests are meant to use assert
+"data_pipeline/generate.py" = ["S311"]  # fake data needs repeatable, not secure, randomness
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "data_pipeline", "tests"]
 plugins = ["pydantic.mypy"]
