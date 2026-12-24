@@ -18,9 +18,11 @@ class Settings(BaseSettings):
 
     environment: Literal["local", "test", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    # No default: the app must not start without knowing its database.
+    # No defaults: the app must not start without knowing its database.
     # repr=False keeps the password out of printed settings.
     database_url: PostgresDsn = Field(repr=False)
+    # For the agent's lookups. This user cannot change data.
+    database_readonly_url: PostgresDsn = Field(repr=False)
 
 
 @lru_cache

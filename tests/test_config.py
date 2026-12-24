@@ -15,6 +15,7 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     monkeypatch.setenv("DATABASE_URL", DATABASE_URL)
+    monkeypatch.setenv("DATABASE_READONLY_URL", DATABASE_URL)
 
 
 def test_defaults_are_used() -> None:
