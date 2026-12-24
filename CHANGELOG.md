@@ -1,0 +1,9 @@
+# Changelog
+
+Versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- README, license, design doc and first architecture decision record
