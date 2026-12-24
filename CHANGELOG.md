@@ -7,3 +7,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - README, license, design doc and first architecture decision record
+- Development setup guide

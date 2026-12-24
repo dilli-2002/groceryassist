@@ -14,6 +14,7 @@ An AI customer support agent for a **fictional** online grocery store.
 
 ## Docs
 
+- [Development setup](docs/setup.md)
 - [Design doc](docs/design.md)
 - [Architecture decisions](docs/adr/)
 - [Learning log](LEARNING.md)

@@ -1,0 +1,81 @@
+# Development setup
+
+For Windows 11 with an NVIDIA GPU. Every tool here is free.
+
+## 1. WSL2 and Ubuntu
+
+In PowerShell as administrator, then restart Windows:
+
+```powershell
+wsl --install
+```
+
+Limit what Linux can use by creating `%USERPROFILE%\.wslconfig`:
+
+```ini
+[wsl2]
+memory=8GB
+processors=8
+```
+
+Apply it with `wsl --shutdown`.
+
+**Check (in Ubuntu):** `nproc` prints `8`.
+
+## 2. Docker Desktop
+
+```powershell
+winget install --id Docker.DockerDesktop -e --source winget
+```
+
+In Docker Desktop, open **Settings > WSL integration**, turn on the default
+distro, and apply. Docker Desktop must be running before you use `docker`.
+
+**Check (in Ubuntu):** `docker run --rm hello-world` prints "Hello from Docker!".
+
+## 3. VS Code
+
+Install the WSL extension:
+
+```powershell
+code --install-extension ms-vscode-remote.remote-wsl
+```
+
+**Check:** `code --list-extensions` includes `ms-vscode-remote.remote-wsl`.
+
+## 4. uv and Python 3.12
+
+In Ubuntu:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Open a new terminal afterwards.
+
+**Check (in Ubuntu):** `uv python find 3.12` prints a path.
+
+## 5. Ollama
+
+Ollama runs on Windows so it can use the GPU directly:
+
+```powershell
+winget install --id Ollama.Ollama -e --source winget
+ollama pull llama3.2:3b
+```
+
+**Check:** after `ollama run llama3.2:3b "Say hello"`, `ollama ps` shows the
+model on the GPU.
+
+Known limitation: Ubuntu cannot reach Ollama yet with the default settings.
+
+## 6. Get the code
+
+Keep the code inside Linux, not under `/mnt/c`, because file access is faster:
+
+```bash
+mkdir -p ~/projects && cd ~/projects
+git clone https://github.com/dilli-2002/groceryassist.git
+```
+
+**Check:** `git -C ~/projects/groceryassist status` shows branch `main`.
