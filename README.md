@@ -2,7 +2,7 @@
 
 An AI customer support agent for a **fictional** online grocery store.
 
-**Status:** Phase 0 (foundations). The features below are planned, not built yet.
+**Status:** Phase 1 (data). The features below are planned, not built yet.
 
 ## Planned features
 
@@ -11,6 +11,18 @@ An AI customer support agent for a **fictional** online grocery store.
 - Refund under $50 by the rules; $50 or more needs human approval
 - Predict late deliveries and tag complaints
 - Hand hard cases to a person
+
+## Synthetic data
+
+```bash
+uv run python -m data_pipeline.generate
+```
+
+This writes customers, products, orders, order items and complaints to
+`data/raw/`. The same `--seed` always gives the same files. Deliveries are late
+more often in evening slots, over long distances and for big orders. A few
+broken rows are added on purpose to test the quality checks; `--bad-rows 0`
+turns them off.
 
 ## Docs
 

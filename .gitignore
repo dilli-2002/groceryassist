@@ -27,3 +27,6 @@ node_modules/
 .vscode/
 .idea/
 .DS_Store
+
+# Generated data, rebuilt with one command
+/data/

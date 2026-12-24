@@ -10,3 +10,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Development setup guide
 - Python package with settings checked at startup
 - Linting, formatting and type checks before every commit
+- Synthetic data generator with repeatable output
