@@ -79,3 +79,15 @@ git clone https://github.com/dilli-2002/groceryassist.git
 ```
 
 **Check:** `git -C ~/projects/groceryassist status` shows branch `main`.
+
+## 7. Install the project
+
+```bash
+cd ~/projects/groceryassist
+uv sync
+cp .env.example .env
+```
+
+Then change the password in `.env`. Git ignores that file.
+
+**Check:** `uv run pytest` passes.
