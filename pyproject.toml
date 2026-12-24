@@ -22,5 +22,29 @@ testpaths = ["tests"]
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5.0",
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # style errors
+    "F",   # likely bugs, such as unused imports
+    "I",   # import order
+    "B",   # common mistakes
+    "UP",  # outdated Python syntax
+    "S",   # security problems
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]  # tests are meant to use assert
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]

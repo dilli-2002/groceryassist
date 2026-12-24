@@ -85,9 +85,12 @@ git clone https://github.com/dilli-2002/groceryassist.git
 ```bash
 cd ~/projects/groceryassist
 uv sync
+uv run pre-commit install
 cp .env.example .env
 ```
 
 Then change the password in `.env`. Git ignores that file.
 
-**Check:** `uv run pytest` passes.
+**Check:** `uv run pytest` and `uv run pre-commit run --all-files` pass.
+
+Linting, formatting and type checks now run before every commit.
