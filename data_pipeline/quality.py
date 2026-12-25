@@ -79,6 +79,23 @@ class Complaint(CleanRow):
     created_at: AwareDatetime
 
 
+class Refund(CleanRow):
+    refund_id: PositiveInt
+    complaint_id: PositiveInt
+    amount: Annotated[Money, Field(gt=0)]
+    status: Literal["paid", "waiting", "declined"]
+    decided_by: Literal["rule", "person"] | None
+    requested_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def check_decision(self) -> Self:
+        if (self.status == "waiting") != (self.decided_by is None):
+            raise ValueError("decided_by does not match status")
+        if self.amount >= 50 and self.decided_by == "rule":
+            raise ValueError("refunds of $50 or more need a person")
+        return self
+
+
 @dataclass(frozen=True)
 class Rules:
     model: type[CleanRow]
@@ -98,6 +115,12 @@ TABLES = {
         links={"order_id": "orders", "product_id": "products"},
     ),
     "complaints": Rules(Complaint, key=("complaint_id",), links={"order_id": "orders"}),
+    "refunds": Rules(
+        Refund,
+        key=("refund_id",),
+        unique=("complaint_id",),
+        links={"complaint_id": "complaints"},
+    ),
 }
 
 

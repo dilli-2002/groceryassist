@@ -30,3 +30,6 @@ node_modules/
 
 # Generated data, rebuilt with one command
 /data/
+/dbt/target/
+/dbt/logs/
+/dbt/.user.yml

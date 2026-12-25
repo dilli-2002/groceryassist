@@ -114,6 +114,8 @@ uv run alembic revision --rev-id 0002 -m "describe the change"
 ```
 
 Never edit a migration that is already on `main`. `uv run alembic downgrade -1`
-undoes the latest one, including any data in tables it created.
+undoes the latest one, including any data in tables it created. The dbt views
+depend on the store tables, so before undoing a migration, remove them with
+`DROP SCHEMA analytics, clean CASCADE`. `dbt build` creates them again.
 
 **Check:** `uv run pytest` passes, including the database tests.

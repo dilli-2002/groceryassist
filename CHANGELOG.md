@@ -14,3 +14,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Postgres in Docker with the store tables and a read-only user
 - Versioned database changes with Alembic
 - Data quality checks, a loader and a quality report
+- Synthetic refunds, with a database rule that refunds of $50 or more need a person
+- dbt models for late-delivery rate and refund rate

@@ -141,6 +141,20 @@ def test_impossible_orders_are_refused(owner: psycopg.Connection, change: str) -
         owner.execute(sql.SQL("UPDATE orders SET {}").format(sql.SQL(change)))
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "amount = 50, status = 'paid', decided_by = 'rule'",
+        "amount = 0",
+        "status = 'waiting', decided_by = 'person'",
+        "status = 'paid', decided_by = NULL",
+    ],
+)
+def test_unsafe_refunds_are_refused(owner: psycopg.Connection, change: str) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation):
+        owner.execute(sql.SQL("UPDATE refunds SET {}").format(sql.SQL(change)))
+
+
 def test_readonly_user_can_read(readonly: psycopg.Connection, clean_tables: Tables) -> None:
     row = readonly.execute("SELECT count(*) FROM orders").fetchone()
     assert row == (len(clean_tables["orders"]),)

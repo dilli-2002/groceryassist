@@ -1,0 +1,19 @@
+name: groceryassist
+version: "1.0.0"
+config-version: 2
+profile: groceryassist
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  store_timezone: Australia/Melbourne
+
+models:
+  groceryassist:
+    clean:
+      +schema: clean
+      +materialized: view # always up to date, stores nothing
+    analytics:
+      +schema: analytics
+      +materialized: table # built once, fast to read
