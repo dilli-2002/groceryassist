@@ -168,3 +168,14 @@ that line, so you can look at every variable.
 
 **Check:** a breakpoint inside `check_rows` in `data_pipeline/quality.py` pauses
 the program.
+
+## 11. Add the AI models
+
+Create a free key at [Google AI Studio](https://aistudio.google.com/apikey) and at
+[Groq](https://console.groq.com/keys), and add them to `.env`. Neither needs a
+card. Both are optional: without them, the local Ollama model answers.
+
+Free Gemini requests may be used to improve Google's products, so never send real
+personal data.
+
+**Check:** `uv run python -m groceryassist.llm` lists every model as `works`.

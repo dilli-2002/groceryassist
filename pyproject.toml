@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "litellm==1.113.7",
     "psycopg[binary]>=3.3.11",
     "pydantic-settings>=2.16.4",
 ]
@@ -24,6 +25,7 @@ testpaths = ["tests"]
 pythonpath = ["."]  # lets tests import data_pipeline
 # Long tracebacks print function arguments, including database passwords.
 addopts = "--strict-markers --tb=short"
+filterwarnings = ["ignore:.*using the `ReadOnly` qualifier:UserWarning"]  # from LiteLLM
 markers = ["integration: needs the Docker database running"]
 
 [dependency-groups]
