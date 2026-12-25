@@ -35,6 +35,7 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 | Refund of $50 or more, added up for each order | Waits for a person; the tool's database user cannot approve |
 | All refund rules | Checked in code, never by the AI |
 | Database access | Lookups use a read-only user; the refund tool's user can only add refunds |
+| Other AI apps | The MCP server only has lookups, for one fixed customer |
 | Secrets | Kept in `.env` and GitHub Secrets |
 
 ## Open questions

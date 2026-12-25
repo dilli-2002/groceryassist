@@ -4,7 +4,8 @@ An AI customer support agent for a **fictional** online grocery store.
 
 **Status:** [the agent](#the-agent) answers questions about policies, orders and
 products, and requests [refunds](#refunds), from the command line or a
-[web API](#the-web-api). The chat page and the rest are not built yet.
+[web API](#the-web-api). Other AI apps can use its lookups through an
+[MCP server](#the-mcp-server). The chat page and the rest are not built yet.
 
 ## Features, built and planned
 
@@ -174,6 +175,25 @@ Then try it at <http://localhost:8000/docs>. It needs a
 - `refunds` lists what was really saved, whatever the AI's text says.
 - Chats are kept in memory for an hour. They are lost when the API restarts.
 - **Sign-in is only for testing:** all the fake customers share one password.
+
+## The MCP server
+
+[MCP](https://modelcontextprotocol.io/) is a standard way for AI apps to use outside
+tools. This server shares five lookups: policies, latest orders, one order, products and
+refund checks.
+
+```bash
+uv run python -m groceryassist.mcp_server --customer 135
+```
+
+An AI app normally [starts it for you](docs/setup.md#14-connect-an-ai-app).
+
+- **It cannot change anything.** It has no tool for requesting refunds, and it uses the
+  read-only database user.
+- **The customer is fixed when it starts,** so the AI app cannot switch to someone else.
+  Anyone who can start it can choose the customer, so run it only on your own computer.
+- It returns the policy text and lets the AI app write the answer, so it uses none of our
+  AI requests.
 
 ## Docs
 

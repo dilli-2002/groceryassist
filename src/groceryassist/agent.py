@@ -20,10 +20,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from groceryassist.config import Settings, get_settings
 from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall, ask
 from groceryassist.logs import setup_logging
+from groceryassist.lookups import order_text, orders_text, products_text
 from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, Reason, Refunds, connect_for_refunds
 from groceryassist.rules import STORE_TZ
-from groceryassist.store import Store, describe
+from groceryassist.store import Store
 
 logger = logging.getLogger("groceryassist.agent")
 
@@ -283,19 +284,11 @@ class Agent:
         return ToolResult(answer.text, answer.source.title if answer.source else None)
 
     def my_orders(self, _: NoInput, __: str) -> ToolResult:
-        orders = self.store.recent_orders(self.customer_id)
-        return ToolResult("\n".join(map(describe, orders)) or "This customer has no orders.")
+        return ToolResult(orders_text(self.store, self.customer_id))
 
     def order_details(self, given: OrderInput, _: str) -> ToolResult:
-        order = self.store.order(self.customer_id, given.order_id)
-        if order is None:
-            return ToolResult(f"This customer has no order {given.order_id}.")
-        items = [f"{one.quantity} x {one.name} at ${one.unit_price} each" for one in order.items]
-        refunds = [
-            f"Refund of ${one.amount} for {one.reason}: {one.status}"
-            for one in self.refunds.past(given.order_id)
-        ]
-        return ToolResult("\n".join([describe(order.summary), *items, *refunds]))
+        text = order_text(self.store, self.refunds, self.customer_id, given.order_id)
+        return ToolResult(text)
 
     def check_refund(self, given: RefundInput, _: str) -> ToolResult:
         decision = self.refunds.check(self.customer_id, to_claim(given), self.now)
@@ -313,17 +306,7 @@ class Agent:
         return ToolResult(f"Saved. {decision.explanation}", refund=decision)
 
     def find_products(self, given: ProductInput, _: str) -> ToolResult:
-        products = self.store.find_products(given.words)
-        note = ""
-        if not products:
-            products = self.store.similar_products(given.words)
-            note = (
-                "No exact match. These only have a similar spelling. Offer one only if it is "
-                "what the customer means. Otherwise, we do not sell it.\n"
-            )
-        if not products:
-            return ToolResult("We do not sell anything like that.")
-        return ToolResult(note + "\n".join(f"{one.name}: ${one.price}" for one in products))
+        return ToolResult(products_text(self.store, given.words))
 
 
 def to_claim(given: RefundInput) -> Claim:

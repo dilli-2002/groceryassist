@@ -19,3 +19,9 @@ One entry per session, in my own words.
 - TODO(human): What is an embedding, and why did it beat matching words?
 - TODO(human): Why does naming a source not prove that an answer is right?
 - TODO(human): Why did searching again make the answers worse?
+
+## 2026-12-26: Phase 3, the agent
+
+- TODO(human): Why does code decide refunds, and not the AI?
+- TODO(human): Why does the customer number come from the sign-in, and not the message?
+- TODO(human): Why can the MCP server check a refund but not request one?
