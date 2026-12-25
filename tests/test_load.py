@@ -10,11 +10,12 @@ from psycopg import sql
 
 from data_pipeline import load as loader
 from data_pipeline.generate import main as generate
+from data_pipeline.quality import TABLES
 from tests.database import alembic_config, temporary_database
 
 pytestmark = pytest.mark.integration
 
-COUNTS = ["customers", "products", "orders", "order_items", "complaints", "rejected_rows"]
+COUNTS = [*TABLES, "rejected_rows"]
 
 
 @pytest.fixture(scope="module")
@@ -28,7 +29,7 @@ def database_url() -> Iterator[str]:
 def folder(tmp_path: Path, database_url: str, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Fresh files, with the loader pointed at the test database."""
     monkeypatch.setenv("DATABASE_URL", database_url)
-    generate(["--orders", "300", "--out", str(tmp_path)])
+    generate(["--orders", "1000", "--out", str(tmp_path)])
     return tmp_path
 
 
@@ -49,8 +50,8 @@ def test_load_keeps_good_rows_and_sets_bad_rows_aside(
 
     rows = contents(database_url)
     assert len(rows["customers"]) == 500
-    assert len(rows["orders"]) == 300
-    assert len(rows["rejected_rows"]) == 15
+    assert len(rows["orders"]) == 1000
+    assert len(rows["rejected_rows"]) == 18
     assert "3  orders: duplicate order_id" in capsys.readouterr().out
 
 
@@ -60,7 +61,7 @@ def test_values_are_unchanged_by_loading(folder: Path, database_url: str) -> Non
         loaded = connection.execute(
             "SELECT order_id::text, total_amount::text FROM orders ORDER BY orders.order_id"
         ).fetchall()
-    lines = (folder / "orders.csv").read_text().splitlines()[1:301]
+    lines = (folder / "orders.csv").read_text().splitlines()[1:1001]
     assert loaded == [(line.split(",")[0], line.split(",")[-1]) for line in lines]
 
 

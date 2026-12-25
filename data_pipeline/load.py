@@ -19,6 +19,8 @@ from groceryassist.config import Settings
 
 Results = dict[str, TableResult]
 
+MAY_BE_EMPTY = ("complaints", "refunds")
+
 
 class LoadStoppedError(Exception):
     """The files look too broken to replace the data we already have."""
@@ -26,7 +28,7 @@ class LoadStoppedError(Exception):
 
 def check_is_safe(results: Results, max_rejected: float) -> None:
     for table, result in results.items():
-        if table != "complaints" and not result.accepted:
+        if table not in MAY_BE_EMPTY and not result.accepted:
             raise LoadStoppedError(f"{table} has no good rows")
         if result.read and len(result.rejected) / result.read * 100 > max_rejected:
             raise LoadStoppedError(

@@ -35,6 +35,14 @@ GOOD_ROWS: dict[str, RawRow] = {
         "message": "Bruised.",
         "created_at": "2026-06-02 20:00:00+10:00",
     },
+    "refunds": {
+        "refund_id": "1",
+        "complaint_id": "1",
+        "amount": "49.99",
+        "status": "paid",
+        "decided_by": "rule",
+        "requested_at": "2026-06-02 20:05:00+10:00",
+    },
 }
 
 
@@ -74,6 +82,10 @@ def test_good_rows_are_accepted(table: str) -> None:
         ("order_items", {"product_id": "5"}, "product_id not found in products"),
         ("complaints", {"order_id": "5"}, "order_id not found in orders"),
         ("complaints", {"category": "rude"}, "category: input should be"),
+        ("refunds", {"amount": "50.00"}, "refunds of $50 or more need a person"),
+        ("refunds", {"status": "waiting"}, "decided_by does not match status"),
+        ("refunds", {"decided_by": None}, "decided_by does not match status"),
+        ("refunds", {"complaint_id": "5"}, "complaint_id not found in complaints"),
     ],
 )
 def test_bad_rows_are_rejected_with_a_reason(table: str, change: RawRow, reason: str) -> None:
@@ -119,6 +131,7 @@ def test_only_the_broken_generated_rows_are_rejected(folder: Path) -> None:
         "orders": 6,
         "order_items": 3,
         "complaints": 3,
+        "refunds": 3,
     }
     for table, result in results.items():
         lines = (folder / f"{table}.csv").read_text().splitlines()

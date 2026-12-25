@@ -35,7 +35,7 @@ def test_same_seed_writes_identical_files(tmp_path: Path) -> None:
     def contents(name: str) -> dict[str, bytes]:
         return {path.name: path.read_bytes() for path in (tmp_path / name).iterdir()}
 
-    assert len(contents("a")) == 5
+    assert len(contents("a")) == 6
     assert contents("a") == contents("b")
     assert contents("a") != contents("c")
 
@@ -80,6 +80,17 @@ def test_clean_data_is_consistent(data: Dataset) -> None:
         assert delivered_at is not None and complaint.created_at > delivered_at
 
 
+def test_large_refunds_are_never_automatic(data: Dataset) -> None:
+    totals = {order.order_id: order.total_amount for order in data.orders}
+    complaints = {complaint.complaint_id: complaint for complaint in data.complaints}
+    for refund in data.refunds:
+        complaint = complaints[refund.complaint_id]
+        assert 0 < refund.amount <= totals[complaint.order_id]
+        assert refund.requested_at > complaint.created_at
+        assert (refund.decided_by == "rule") == (refund.amount < 50)
+    assert {refund.status for refund in data.refunds} >= {"paid", "declined"}
+
+
 def test_emails_cannot_belong_to_real_people(data: Dataset) -> None:
     assert all(customer.email.endswith("@example.com") for customer in data.customers)
 
@@ -88,7 +99,7 @@ def test_bad_rows_are_added_without_changing_good_rows(data: Dataset) -> None:
     clean, dirty = to_tables(data), to_tables(data)
     added = add_bad_rows(dirty, copies=2)
 
-    assert added == 10
+    assert added == 12
     assert sum(map(len, dirty.values())) == sum(map(len, clean.values())) + added
     for table, rows in clean.items():
         assert dirty[table][: len(rows)] == rows

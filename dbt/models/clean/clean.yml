@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: clean_orders
+    description: One row per order, with its slot in store time and whether it was late.
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: slot_hour
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [7, 9, 11, 13, 15, 17, 19]
+                quote: false
+      - name: is_late
+        data_tests:
+          - not_null:
+              config:
+                where: "status = 'delivered'"
+  - name: clean_refunds
+    description: One row per refund request, linked to its order.
+    columns:
+      - name: refund_id
+        data_tests: [unique, not_null]
+      - name: order_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('clean_orders')
+                field: order_id

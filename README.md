@@ -18,7 +18,7 @@ An AI customer support agent for a **fictional** online grocery store.
 uv run python -m data_pipeline.generate
 ```
 
-This writes customers, products, orders, order items and complaints to
+This writes customers, products, orders, order items, complaints and refunds to
 `data/raw/`. The same `--seed` always gives the same files. Deliveries are late
 more often in evening slots, over long distances and for big orders. A few
 broken rows are added on purpose to test the quality checks; `--bad-rows 0`
@@ -34,6 +34,13 @@ uv run python -m data_pipeline.load
 Good rows go to the store tables. Bad rows go to `rejected_rows` with a reason,
 and a quality report is printed. Each run replaces the previous data. If more
 than 10% of any table is bad, nothing is loaded.
+
+Then build the summary tables, including late-delivery rate and refund rate by
+day and by delivery slot:
+
+```bash
+uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt
+```
 
 ## Docs
 

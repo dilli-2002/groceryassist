@@ -1,0 +1,13 @@
+# The password comes from .env, never from this file.
+groceryassist:
+  target: local
+  outputs:
+    local:
+      type: postgres
+      host: localhost
+      port: 5432
+      user: groceryassist
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_DATABASE', 'groceryassist') }}"
+      schema: public
+      threads: 4

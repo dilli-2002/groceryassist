@@ -21,6 +21,7 @@ HISTORY_DAYS = 180
 FUTURE_DAYS = 3  # upcoming orders, so customers can ask "where is my order?"
 
 SLOT_HOURS = 2
+AUTOMATIC_REFUND_LIMIT = 50  # refunds of this much or more need a person
 PEAK_SLOTS = (17, 19)
 SLOT_POPULARITY = {7: 2, 9: 3, 11: 2, 13: 1, 15: 2, 17: 5, 19: 4}
 
@@ -174,12 +175,23 @@ class Complaint:
 
 
 @dataclass(frozen=True)
+class Refund:
+    refund_id: int
+    complaint_id: int
+    amount: Decimal
+    status: str
+    decided_by: str | None
+    requested_at: datetime
+
+
+@dataclass(frozen=True)
 class Dataset:
     customers: list[Customer]
     products: list[Product]
     orders: list[Order]
     order_items: list[OrderItem]
     complaints: list[Complaint]
+    refunds: list[Refund]
 
 
 Row = dict[str, object]
@@ -293,6 +305,52 @@ def make_complaints(rng: Random, orders: list[Order], as_of: date) -> list[Compl
     return complaints
 
 
+def make_refunds(
+    rng: Random,
+    complaints: list[Complaint],
+    orders: list[Order],
+    order_items: list[OrderItem],
+    as_of: date,
+) -> list[Refund]:
+    end = datetime.combine(as_of, time(0), STORE_TZ)
+    totals = {order.order_id: order.total_amount for order in orders}
+    item_costs: dict[int, list[Decimal]] = {}
+    for item in order_items:
+        item_costs.setdefault(item.order_id, []).append(item.quantity * item.unit_price)
+
+    refunds: list[Refund] = []
+    for complaint in complaints:
+        late = complaint.category == "late_delivery"
+        if rng.random() >= (0.35 if late else 0.85):
+            continue
+        total, costs = totals[complaint.order_id], item_costs[complaint.order_id]
+        if late:
+            amount = max(total / 10, Decimal(1)).quantize(Decimal("0.01"))
+        elif rng.random() < 0.15:  # the whole order was unusable
+            amount = total
+        else:
+            amount = sum(rng.sample(costs, min(rng.randint(1, 3), len(costs))), Decimal(0))
+
+        requested_at = complaint.created_at + timedelta(minutes=rng.randint(1, 10))
+        hours_to_decide = rng.randint(1, 72)
+        if requested_at >= end:
+            continue
+        status = "paid"
+        decided_by: str | None = "rule"
+        if amount >= AUTOMATIC_REFUND_LIMIT:
+            if requested_at + timedelta(hours=hours_to_decide) >= end:
+                status, decided_by = "waiting", None
+            else:
+                status = "declined" if rng.random() < 0.15 else "paid"
+                decided_by = "person"
+        refunds.append(
+            Refund(
+                len(refunds) + 1, complaint.complaint_id, amount, status, decided_by, requested_at
+            )
+        )
+    return refunds
+
+
 def generate(seed: int, customers: int, orders: int, as_of: date) -> Dataset:
     """Build a clean dataset as it would look at the start of the as_of day."""
     rng = Random(seed)
@@ -305,7 +363,8 @@ def generate(seed: int, customers: int, orders: int, as_of: date) -> Dataset:
         all_orders.append(order)
         all_items.extend(items)
     complaints = make_complaints(rng, all_orders, as_of)
-    return Dataset(all_customers, products, all_orders, all_items, complaints)
+    refunds = make_refunds(rng, complaints, all_orders, all_items, as_of)
+    return Dataset(all_customers, products, all_orders, all_items, complaints, refunds)
 
 
 def is_late(order: Order) -> bool:
@@ -349,6 +408,17 @@ def add_bad_rows(tables: Tables, copies: int) -> int:
                     "created_at": order["placed_at"],
                 },
             ),
+            (
+                "refunds",  # too large to be approved without a person
+                {
+                    "refund_id": new_id,
+                    "complaint_id": 1,
+                    "amount": "80.00",
+                    "status": "paid",
+                    "decided_by": "rule",
+                    "requested_at": order["placed_at"],
+                },
+            ),
         ]
         for table, row in bad_rows:
             tables[table].append(row)
@@ -364,6 +434,7 @@ def write_csvs(tables: Tables, folder: Path) -> None:
         "orders": Order,
         "order_items": OrderItem,
         "complaints": Complaint,
+        "refunds": Refund,
     }
     for table, rows in tables.items():
         with (folder / f"{table}.csv").open("w", newline="", encoding="utf-8") as file:

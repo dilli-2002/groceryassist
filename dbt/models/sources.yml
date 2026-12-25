@@ -1,0 +1,12 @@
+version: 2
+
+sources:
+  - name: store
+    description: Raw layer. Loaded by data_pipeline.load after the quality checks.
+    schema: public
+    tables:
+      - name: customers
+      - name: orders
+      - name: order_items
+      - name: complaints
+      - name: refunds

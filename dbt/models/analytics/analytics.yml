@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: order_outcomes
+    description: One row per delivered order, with how it went.
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+  - name: service_by_day
+    description: >
+      Late-delivery rate and refund rate for each delivery day. Rates are a share
+      of delivered orders, from 0 to 1. A refund counts on the day of the delivery,
+      and only if it was paid.
+    columns:
+      - name: slot_date
+        data_tests: [unique, not_null]
+  - name: service_by_slot
+    description: The same numbers for each slot, named by its starting hour.
+    columns:
+      - name: slot_hour
+        data_tests: [unique, not_null]
