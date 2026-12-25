@@ -1,0 +1,263 @@
+"""Uses a made-up agent, so no AI requests are spent."""
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any, cast
+
+import jwt
+import psycopg
+import pytest
+from alembic import command
+from fastapi.testclient import TestClient
+from psycopg.conninfo import make_conninfo
+from pydantic import PostgresDsn, SecretStr
+
+from groceryassist.agent import Agent, AgentReply
+from groceryassist.api import SIGN_IN_LASTS, Conversations, create_app
+from groceryassist.config import Settings
+from groceryassist.llm import Message, NoModelAvailableError
+from groceryassist.refunds import Claim, Decision, Refunds
+from tests.database import add_small_store, alembic_config, temporary_database
+
+TEST_DATABASE = "groceryassist_test_api"
+SECRET = "test-secret-that-is-long-enough-123"  # noqa: S105
+CUSTOMER_PASSWORD = "customer-test"  # noqa: S105
+STAFF_PASSWORD = "staff-test-only"  # noqa: S105
+NOWHERE = PostgresDsn("postgresql://nobody:none@127.0.0.1:1/none")
+
+
+class FakeAgent:
+    """Remembers what it was asked."""
+
+    asked: list[tuple[int, str, list[Message]]] = []
+
+    def __init__(self, customer_id: int) -> None:
+        self.customer_id = customer_id
+
+    def reply(self, message: str, history: Sequence[Message]) -> AgentReply:
+        self.asked.append((self.customer_id, message, list(history)))
+        if message == "busy":
+            raise NoModelAvailableError("groq: secret details")
+        made = (Decision("paid", "", Decimal("6.40"), 1000001),) if "refund" in message else ()
+        return AgentReply(f"You said {message}", (), ("Refunds: Rule",), ("fake",), made)
+
+
+@contextmanager
+def open_fake_agent(_: Settings, customer_id: int) -> Iterator[Agent]:
+    yield cast(Agent, FakeAgent(customer_id))
+
+
+def make_settings(**changes: Any) -> Settings:
+    given = {
+        "sign_in_secret": SecretStr(SECRET),
+        "test_customer_password": SecretStr(CUSTOMER_PASSWORD),
+        "staff_password": SecretStr(STAFF_PASSWORD),
+        "database_url": NOWHERE,
+        "database_readonly_url": NOWHERE,
+        "database_refunds_url": NOWHERE,
+    }
+    return Settings.model_construct(**{**given, **changes})
+
+
+@pytest.fixture
+def client() -> TestClient:
+    FakeAgent.asked.clear()
+    return TestClient(create_app(make_settings(), open_fake_agent))
+
+
+def signed(subject: str, secret: str = SECRET, lasts: timedelta = SIGN_IN_LASTS) -> dict[str, str]:
+    claims = {"sub": subject, "exp": datetime.now(UTC) + lasts}
+    return {"Authorization": f"Bearer {jwt.encode(claims, secret, algorithm='HS256')}"}
+
+
+ONE, TWO, STAFF = signed("1"), signed("2"), signed("staff")
+
+
+def test_chat_returns_the_reply_sources_and_refunds(client: TestClient) -> None:
+    response = client.post("/v1/chat", json={"message": " refund my eggs "}, headers=ONE)
+    assert response.status_code == 200
+    body = response.json()
+    assert body.pop("conversation_id")
+    assert body == {
+        "reply": "You said refund my eggs",
+        "sources": ["Refunds: Rule"],
+        "refunds": [{"refund_id": 1000001, "amount": "6.40", "status": "paid"}],
+    }
+    assert FakeAgent.asked == [(1, "refund my eggs", [])]
+
+
+def test_chat_continues(client: TestClient) -> None:
+    first = client.post("/v1/chat", json={"message": "it broke"}, headers=ONE).json()
+    again = {"message": "the eggs", "conversation_id": first["conversation_id"]}
+    second = client.post("/v1/chat", json=again, headers=ONE).json()
+
+    assert second["conversation_id"] == first["conversation_id"]
+    assert FakeAgent.asked[1][2] == [
+        {"role": "user", "content": "it broke"},
+        {"role": "assistant", "content": "You said it broke"},
+    ]
+
+
+def test_cannot_read_another_customers_chat(client: TestClient) -> None:
+    first = client.post("/v1/chat", json={"message": "secret"}, headers=ONE).json()
+    again = {"message": "hi", "conversation_id": first["conversation_id"]}
+    assert client.post("/v1/chat", json=again, headers=TWO).status_code == 404
+    unknown = {"message": "hi", "conversation_id": "made-up"}
+    assert client.post("/v1/chat", json=unknown, headers=TWO).status_code == 404
+    assert len(FakeAgent.asked) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"message": "  "}, {"message": "x" * 2001}, {"message": "hi", "customer_id": 2}, []],
+)
+def test_bad_messages_are_refused(client: TestClient, body: object) -> None:
+    assert client.post("/v1/chat", json=body, headers=ONE).status_code == 422
+    assert FakeAgent.asked == []
+
+
+UNSIGNED = jwt.encode({"sub": "1", "exp": 9999999999}, None, algorithm="none")
+NO_EXPIRY = jwt.encode({"sub": "1"}, SECRET, algorithm="HS256")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Authorization": "Bearer nonsense"},
+        {"Authorization": f"Bearer {UNSIGNED}"},
+        {"Authorization": f"Bearer {NO_EXPIRY}"},
+        signed("1", SECRET[::-1]),
+        signed("1", lasts=timedelta(seconds=-1)),
+    ],
+)
+def test_chat_needs_a_valid_sign_in(client: TestClient, headers: dict[str, str]) -> None:
+    assert client.post("/v1/chat", json={"message": "hi"}, headers=headers).status_code == 401
+    assert FakeAgent.asked == []
+
+
+def test_customers_and_staff_cannot_swap_places(client: TestClient) -> None:
+    decision = {"decision": "approve"}
+    assert client.get("/v1/refunds/waiting", headers=ONE).status_code == 403
+    path = "/v1/refunds/1000001/decision"
+    assert client.post(path, json=decision, headers=ONE).status_code == 403
+    assert client.post(path, json=decision).status_code == 401
+    assert client.post("/v1/chat", json={"message": "hi"}, headers=STAFF).status_code == 403
+
+
+def test_busy_ai_gives_a_clear_error(client: TestClient) -> None:
+    response = client.post("/v1/chat", json={"message": "busy"}, headers=ONE)
+    assert response.status_code == 503
+    assert "secret" not in response.text
+
+
+def test_missing_database_gives_a_clear_error(client: TestClient) -> None:
+    response = client.get("/v1/health")
+    assert (response.status_code, "127.0.0.1" in response.text) == (503, False)
+
+
+def test_api_documents_itself(client: TestClient) -> None:
+    assert client.get("/docs").status_code == 200
+    paths = client.get("/openapi.json").json()["paths"]
+    assert {"/v1/chat", "/v1/sign-in", "/v1/refunds/waiting"} <= set(paths)
+
+
+@pytest.mark.parametrize("name", ["sign_in_secret", "test_customer_password", "staff_password"])
+def test_does_not_start_without_its_secrets(name: str) -> None:
+    with pytest.raises(RuntimeError, match=name.upper()):
+        create_app(make_settings(**{name: None}))
+
+
+def test_old_conversations_are_forgotten() -> None:
+    now = 0.0
+    chats = Conversations(most=2, clock=lambda: now)
+    hello = [{"role": "user", "content": "hello"}]
+    for name in ("a", "b", "a", "c"):
+        chats.add(name, 1, hello)
+    assert chats.history("b", 1) is None  # used longest ago
+    assert chats.history("a", 1) == hello * 2
+
+    chats.add("a", 1, hello * 20)
+    kept = chats.history("a", 1)
+    assert kept and len(kept) == Conversations.MOST_MESSAGES
+    now = Conversations.LASTS_SECONDS + 1
+    assert chats.history("a", 1) is None
+
+
+@pytest.fixture(scope="module")
+def database_url() -> Iterator[str]:
+    with temporary_database(TEST_DATABASE) as url:
+        command.upgrade(alembic_config(url), "head")
+        yield url
+
+
+@pytest.fixture
+def real(database_url: str) -> Iterator[TestClient]:
+    """The API with a real database, but still a made-up agent."""
+    with psycopg.connect(database_url, autocommit=True) as owner:
+        add_small_store(owner, datetime.now(UTC))
+    readonly = str(Settings().database_readonly_url).rsplit("/", 1)[0]
+    settings = make_settings(
+        database_url=PostgresDsn(database_url),
+        database_readonly_url=PostgresDsn(f"{readonly}/{TEST_DATABASE}"),
+    )
+    with TestClient(create_app(settings, open_fake_agent)) as client:
+        yield client
+
+
+def sign_in(client: TestClient, name: str, password: str) -> dict[str, str] | None:
+    response = client.post("/v1/sign-in", data={"username": name, "password": password})
+    if response.status_code == 401:
+        return None
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.mark.integration
+def test_signing_in(real: TestClient) -> None:
+    assert real.get("/v1/health").json() == {"status": "ok"}
+    headers = sign_in(real, "b@example.com", CUSTOMER_PASSWORD)
+    FakeAgent.asked.clear()
+    assert real.post("/v1/chat", json={"message": "hi"}, headers=headers).status_code == 200
+    assert FakeAgent.asked[0][0] == 2
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "password"),
+    [
+        ("a@example.com", "wrong"),
+        ("a@example.com", STAFF_PASSWORD),
+        ("staff", CUSTOMER_PASSWORD),
+        ("nobody@example.com", CUSTOMER_PASSWORD),
+        ("' OR 1=1 --", CUSTOMER_PASSWORD),
+    ],
+)
+def test_wrong_sign_in(real: TestClient, name: str, password: str) -> None:
+    assert sign_in(real, name, password) is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("choice", "status"), [("approve", "paid"), ("decline", "declined")])
+def test_staff_decide_a_waiting_refund(
+    real: TestClient, database_url: str, choice: str, status: str
+) -> None:
+    conninfo = make_conninfo(str(Settings().database_refunds_url), dbname=TEST_DATABASE)
+    with psycopg.connect(conninfo, autocommit=True) as connection:
+        claim = Claim(7, "damaged_item", {"Salmon": 4})
+        Refunds(connection).request(1, claim, "All off", datetime.now(UTC))
+
+    staff = sign_in(real, "staff", STAFF_PASSWORD)
+    [waiting] = real.get("/v1/refunds/waiting", headers=staff).json()
+    assert (waiting["amount"], waiting["message"]) == ("50.00", "All off")
+
+    path = f"/v1/refunds/{waiting['refund_id']}/decision"
+    assert real.post(path, json={"decision": "maybe"}, headers=staff).status_code == 422
+    decided = real.post(path, json={"decision": choice}, headers=staff)
+    assert decided.json() == {"refund_id": waiting["refund_id"], "status": status}
+    with psycopg.connect(database_url) as owner:
+        saved = owner.execute("SELECT status, decided_by FROM refunds").fetchall()
+    assert saved == [(status, "person")]
+    assert real.get("/v1/refunds/waiting", headers=staff).json() == []
+    assert real.post(path, json={"decision": "approve"}, headers=staff).status_code == 409

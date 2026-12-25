@@ -201,3 +201,23 @@ policy changes.
 
 **Check:** `uv run python -m groceryassist.policy_search "my eggs were smashed"`
 lists `Damaged items` first.
+
+## 13. Start the web API
+
+Fill in the last three lines of `.env`. This makes a random value:
+
+```bash
+openssl rand -hex 32
+```
+
+Then start it:
+
+```bash
+uv run uvicorn --factory groceryassist.api:create_app
+```
+
+Open <http://localhost:8000/docs> and choose **Authorize**. Sign in as a customer, such
+as `customer135@example.com`, with `TEST_CUSTOMER_PASSWORD`, or as `staff` with
+`STAFF_PASSWORD`. Leave the other boxes empty.
+
+**Check:** <http://localhost:8000/v1/health> shows `{"status":"ok"}`.
