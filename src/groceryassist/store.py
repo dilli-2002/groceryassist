@@ -6,10 +6,12 @@ Products:     uv run python -m groceryassist.store products "milk"
 """
 
 import argparse
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from difflib import get_close_matches
 from typing import Any
 
 import psycopg
@@ -105,7 +107,7 @@ class Store:
         """Products matching any of the words, best match first.
 
         Postgres ignores word endings and small words, so "do you have any egg?" finds eggs.
-        It does not forgive spelling: "yogurt" misses "yoghurt".
+        It does not forgive spelling: see similar_products.
         """
         with self.connection.cursor(row_factory=class_row(Product)) as cursor:
             return cursor.execute(
@@ -127,6 +129,32 @@ class Store:
                 """,
                 {"words": words, "limit": limit},
             ).fetchall()
+
+    def similar_products(self, words: str, limit: int = 5) -> list[Product]:
+        """Products with a similarly spelled word in their name.
+
+        These are only guesses: "yogurt" finds yoghurt, but "beer" finds beef.
+        """
+        with self.connection.cursor(row_factory=class_row(Product)) as cursor:
+            # Comparing every name is fine for a small catalogue.
+            products = cursor.execute(
+                "SELECT name, category, price FROM products ORDER BY name"
+            ).fetchall()
+        return closest(words, products)[:limit]
+
+
+def closest(words: str, products: Sequence[Product]) -> list[Product]:
+    wanted = letters(words)
+    return [
+        product
+        for product in products
+        if any(get_close_matches(word, wanted, n=1, cutoff=0.75) for word in letters(product.name))
+    ]
+
+
+def letters(text: str) -> list[str]:
+    """The words that are long enough to compare by spelling."""
+    return re.findall(r"[a-z]{4,}", text.lower())
 
 
 def to_summary(row: Sequence[Any]) -> OrderSummary:

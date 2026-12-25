@@ -123,6 +123,21 @@ def test_no_match_is_an_empty_list(store: Store, words: str) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("words", "names"),
+    [
+        ("yogurt", ["Greek yoghurt 1kg"]),
+        ("any spagetti left?", ["Spaghetti 500g"]),
+        ("beer", ["Beef mince 500g"]),  # wrong, so the caller must not trust these blindly
+        ("caviar", []),
+        ("", []),
+    ],
+)
+def test_similar_spellings(store: Store, words: str, names: list[str]) -> None:
+    assert [product.name for product in store.similar_products(words)] == names
+
+
+@pytest.mark.integration
 def test_number_of_products_is_limited(store: Store) -> None:
     assert len(store.find_products("pantry")) == 5
     assert len(store.find_products("pantry", limit=2)) == 2

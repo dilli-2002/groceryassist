@@ -38,9 +38,13 @@ class FakeOllama(BaseHTTPRequestHandler):
             time.sleep(1)
         status = {"busy": 429, "broken": 500, "missing": 404, "badkey": 401}.get(model, 200)
         content = {"empty": "", "json": '{"colour": "red"}'}.get(model, " Hello! ")
+        message: dict[str, Any] = {"role": "assistant", "content": content}
+        if model == "tools":
+            call = {"function": {"name": "find_order", "arguments": {"number": 7}}}
+            message = {"role": "assistant", "content": "", "tool_calls": [call]}
         reply = {
             "model": model,
-            "message": {"role": "assistant", "content": content},
+            "message": message,
             "done": True,
             "prompt_eval_count": 12,
             "eval_count": 3,
@@ -113,6 +117,17 @@ def test_answer_in_the_wrong_format_tries_the_next_model(
     assert FakeOllama.requests[0]["format"]["properties"].keys() == {"colour"}
     # The rejected answer may repeat personal details, so it must not be logged.
     assert "Hello" not in caplog.text + str([record.__dict__ for record in caplog.records])
+
+
+def test_model_can_ask_for_a_tool(settings: Settings) -> None:
+    tool = {"type": "function", "function": {"name": "find_order", "parameters": {}}}
+    answer = ask(QUESTION, using(settings, "tools"), tools=[tool])
+
+    [call] = answer.tool_calls
+    assert (call.name, json.loads(call.arguments)) == ("find_order", {"number": 7})
+    assert call.id
+    assert answer.text == ""
+    assert "find_order" in str(FakeOllama.requests[0]["tools"])
 
 
 def test_models_without_a_key_are_skipped(settings: Settings) -> None:

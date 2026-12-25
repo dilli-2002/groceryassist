@@ -26,3 +26,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Policy answers that name their source, or say that no policy covers the question
 - Optional repeat search with a limit, off by default because it lowered the score
 - Read-only lookups for a customer's own orders and the store's products
+- An agent that chooses between policy answers, orders and products, with a step limit
+- A second Groq model as a backup, with its own free daily limit

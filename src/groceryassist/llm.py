@@ -8,7 +8,9 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
@@ -28,16 +30,26 @@ litellm.suppress_debug_info = True  # it prints help text to the screen on error
 
 logger = logging.getLogger("groceryassist.llm")
 
-Message = dict[str, str]
+Message = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """The model asks us to run a tool. Check the arguments: they can be anything."""
+
+    id: str
+    name: str
+    arguments: str  # JSON, if the model got it right
 
 
 @dataclass(frozen=True)
 class Answer:
-    text: str
+    text: str  # empty only when there are tool calls
     model: str
     input_tokens: int
     output_tokens: int
     seconds: float
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 class NoModelAvailableError(Exception):
@@ -48,10 +60,12 @@ def ask(
     messages: list[Message],
     settings: Settings | None = None,
     answer_format: type[BaseModel] | None = None,
+    tools: Sequence[dict[str, Any]] = (),
 ) -> Answer:
     """Try each model in the order given by the settings.
 
     With an answer_format, the text is JSON that is known to match it.
+    With tools, the model may ask for tool calls instead of answering.
     """
     settings = settings or get_settings()
     problems = []
@@ -60,7 +74,7 @@ def ask(
             problems.append(f"{model}: no API key")
             continue
         try:
-            answer = ask_model(model, messages, settings, answer_format)
+            answer = ask_model(model, messages, settings, answer_format, tools)
         # LiteLLM turns every provider's errors into these, including time limits.
         except (OpenAIError, UnusableAnswerError) as error:
             problems.append(f"{model}: {type(error).__name__}")
@@ -91,10 +105,13 @@ def ask_model(
     messages: list[Message],
     settings: Settings,
     answer_format: type[BaseModel] | None = None,
+    tools: Sequence[dict[str, Any]] = (),
 ) -> Answer:
     options: dict[str, object] = {}
     if answer_format:
         options["response_format"] = answer_format
+    if tools:
+        options["tools"] = list(tools)
     if key := api_key(model, settings):
         options["api_key"] = key
     if is_local(model):
@@ -110,8 +127,13 @@ def ask_model(
         max_retries=0,  # trying the next model is quicker than repeating this one
         **options,
     )
-    text = response.choices[0].message.content
-    if not text or not text.strip():
+    message = response.choices[0].message
+    text = message.content or ""
+    tool_calls = tuple(
+        ToolCall(call.id, call.function.name or "", call.function.arguments or "")
+        for call in message.tool_calls or ()
+    )
+    if not text.strip() and not tool_calls:
         raise UnusableAnswerError("empty answer")
     if answer_format:
         try:
@@ -125,6 +147,7 @@ def ask_model(
         input_tokens=response.usage.prompt_tokens,
         output_tokens=response.usage.completion_tokens,
         seconds=round(time.perf_counter() - started, 2),
+        tool_calls=tool_calls,
     )
 
 

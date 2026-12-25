@@ -26,4 +26,7 @@ order is a setting, and the switching is a short loop in our own code.
 - A backup model may give weaker answers, so every answer records its model.
 - Google may use free Gemini requests to improve its products. This is acceptable
   only because all our data is made up.
+- Free limits are small. In December 2026, Groq allowed each model 100 requests a day,
+  and one customer message needs two or more. So we added a second Groq model, which
+  has its own limit, before the laptop's.
 - LiteLLM is a large dependency and slow to import. Its version is pinned.

@@ -2,10 +2,10 @@
 
 An AI customer support agent for a **fictional** online grocery store.
 
-**Status:** Phase 1 (data) is done: the [data pipeline](#data-pipeline) works. The
-features below are planned, not built yet.
+**Status:** [the agent](#the-agent) answers questions about policies, orders and
+products from the command line. Refunds, the chat page and the rest are not built yet.
 
-## Planned features
+## Features, built and planned
 
 - Answer policy questions and show the source
 - Check orders, search products and change delivery slots
@@ -64,22 +64,23 @@ uv run python -m groceryassist.policy_answers "when will my refund arrive?"
 uv run python -m evals.policy_answers final  # measure it
 ```
 
-On 24 questions that played no part in writing the instructions, the small local
-model (`llama3.2:3b`) scored:
+Final scores, on questions that played no part in writing the instructions. "Messy"
+messages have a story around the question:
 
-| Questions | Right |
-|---|---|
-| Covered by a policy: right source and facts | 10 of 12 |
-| Not covered: says there is no policy | 12 of 12 |
+| Questions | Local `llama3.2:3b` | Groq `gpt-oss-120b` |
+|---|---|---|
+| Plain, covered by a policy | 11 of 12 | 12 of 12 |
+| Plain, not covered | 12 of 12 | 12 of 12 |
+| Messy, covered by a policy | 8 of 12 | 11 of 12 |
+| Messy, not covered | 8 of 12 | 12 of 12 |
 
-One of the two mistakes named the right source but stated the rule wrongly, so a
-source alone does not prove an answer is right. Gemini and Groq are not measured yet.
-
-Longer messages with a story around the question are harder: 8 of 12 covered and 8 of
-12 not covered. We also built a version that rewords the search and tries again. It
-made up more answers, so it is off: see
-[ADR 0004](docs/adr/0004-do-not-search-again-by-default.md). Scores can move by a
-question between runs.
+- Two of Groq's answers were first marked wrong because our marking did not accept
+  "won't" as "not". We fixed the marking, and these scores include that.
+- A source alone does not prove an answer is right: the local model once named the
+  right source but stated the rule wrongly.
+- Scores can move by a question between runs.
+- With the local model, rewording the search and trying again made up more answers, so
+  it is off: see [ADR 0004](docs/adr/0004-do-not-search-again-by-default.md).
 
 ## Order and product lookups
 
@@ -91,6 +92,34 @@ uv run python -m groceryassist.store products "oat milk"
 
 These use the read-only database user. Someone else's order looks the same as one
 that does not exist.
+
+## The agent
+
+It chooses which lookups a message needs, uses several if necessary, then answers:
+
+```bash
+uv run python -m groceryassist.agent --customer 135 "was my last order late?"
+uv run python -m evals.agent final --model groq/openai/gpt-oss-120b --pause 20
+```
+
+- **It always stops:** after four rounds of lookups, it must answer.
+- **It cannot switch customer:** the customer number comes from our code, and a tool
+  call that tries to add one is refused.
+- **It cannot change anything yet.** Refunds come next.
+
+Final scores on 12 messages that played no part in writing the instructions:
+
+| | Local `llama3.2:3b` | Groq `gpt-oss-120b` |
+|---|---|---|
+| Chose the right tools | 6 of 12 | 12 of 12 |
+| Answer had the right facts | 5 of 12 | 12 of 12 |
+
+Twelve messages is a small test, so this does not mean it is always right. The local
+model is a last resort: it invented delivery times that are not in our policies.
+
+**Known mistake:** asked about a late order from two months ago, Groq said a refund was
+still possible. It read the late delivery policy but not the separate 48-hour limit. The
+refund tool must check that limit in code, not leave it to the AI.
 
 ## Docs
 

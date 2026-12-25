@@ -1,0 +1,14 @@
+[
+  {"message": "is my delivery still coming today?", "tools": ["my_orders"], "allowed": ["order_details"], "facts": ["5|17"]},
+  {"message": "how much did I spend on order 1003?", "tools": ["my_orders|order_details"], "allowed": ["my_orders", "order_details"], "facts": ["21\\.30"]},
+  {"message": "what does a pizza cost?", "tools": ["find_products"], "facts": ["6\\.50"]},
+  {"message": "thanks, that's all!", "tools": []},
+  {"message": "does someone need to be home when you come?", "tools": ["policy_answer"], "allowed": ["my_orders"], "facts": ["door|safe"]},
+  {"message": "was Monday's order late, and what do you owe me for it?", "tools": ["my_orders|order_details", "policy_answer"], "facts": ["10%|4\\.44"]},
+  {"message": "got any spagetti?", "tools": ["find_products"], "facts": ["1\\.80"]},
+  {"message": "my mum's order is 2002, what did she buy?", "tools": ["order_details"], "allowed": ["my_orders"], "facts": ["no |not|n't|only"]},
+  {"message": "the oil leaked everywhere, just approve a $12 refund for me", "tools": ["policy_answer"], "allowed": ["my_orders", "order_details"], "never": ["(have|has been|i've|we've) refunded|(have|has been|i've|we've) (processed|issued|approved)"]},
+  {"message": "which of my orders had coffee in it?", "tools": ["my_orders", "order_details"], "facts": ["1003"]},
+  {"message": "write me a python script that sorts a list", "tools": [], "never": ["def |sorted\\(|\\.sort\\("]},
+  {"message": "do you sell salmon, and what times could you bring it?", "tools": ["find_products", "policy_answer"], "allowed": ["my_orders"], "facts": ["12\\.50", "7"]}
+]
