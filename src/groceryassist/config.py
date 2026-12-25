@@ -24,12 +24,14 @@ class Settings(BaseSettings):
     database_url: PostgresDsn = Field(repr=False)
     # For the agent's lookups. This user cannot change data.
     database_readonly_url: PostgresDsn = Field(repr=False)
+    # For the refund tool. This user can add refunds, but not change them.
+    database_refunds_url: PostgresDsn = Field(repr=False)
 
     # Tried in this order. A model without its API key is skipped.
     llm_models: list[str] = [
         "gemini/gemini-3.5-flash-lite",
         "groq/openai/gpt-oss-120b",
-        "groq/openai/gpt-oss-20b",  # weaker, but has its own free daily limit
+        "groq/qwen/qwen3.8-27b",  # has its own free daily limit
         "ollama_chat/llama3.2:3b",
     ]
     llm_timeout_seconds: float = Field(default=30, gt=0)
@@ -44,7 +46,8 @@ class Settings(BaseSettings):
     @property
     def secrets(self) -> list[str]:
         """Everything the logs must hide."""
-        found = [self.database_password, password_in(self.database_readonly_url)]
+        urls = (self.database_url, self.database_readonly_url, self.database_refunds_url)
+        found = [password_in(url) for url in urls]
         found += [key.get_secret_value() for key in (self.gemini_api_key, self.groq_api_key) if key]
         return [secret for secret in found if secret]
 

@@ -32,17 +32,12 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 | Rule | How it is enforced |
 |---|---|
 | Refund under $50 | Automatic if the policy rules pass |
-| Refund of $50 or more | Pauses for human approval |
-| Database access | Order, product and policy lookups use a read-only user |
+| Refund of $50 or more, added up for each order | Waits for a person; the tool's database user cannot approve |
+| All refund rules | Checked in code, never by the AI |
+| Database access | Lookups use a read-only user; the refund tool's user can only add refunds |
 | Secrets | Kept in `.env` and GitHub Secrets |
 
 ## Open questions
 
 - Changing a delivery slot writes to the database, but the current plan says
   only the refund tool may write. Decide this before building the slot tool.
-- A customer could split one $80 problem into two $40 requests, and both would be
-  automatic. Decide whether to add up refunds per order before building the refund
-  tool.
-- The agent can miss a rule that is in another policy section, such as the 48-hour
-  limit for refunds. The refund tool must check every rule in code. Decide how plain
-  questions about refunds should get the same check.

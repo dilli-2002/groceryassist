@@ -44,9 +44,10 @@ def check_is_safe(results: Results, max_rejected: float) -> None:
 def load(connection: psycopg.Connection, results: Results) -> None:
     """Replace all data in one transaction: everything changes, or nothing does."""
     with connection.transaction(), connection.cursor() as cursor:
+        # Refunds made by the agent go too, because the orders they belong to are replaced.
         # No CASCADE: if a future table depends on these, this fails instead of emptying it.
         cursor.execute(
-            sql.SQL("TRUNCATE {}, rejected_rows").format(
+            sql.SQL("TRUNCATE {}, refund_items, rejected_rows").format(
                 sql.SQL(", ").join(map(sql.Identifier, results))
             )
         )

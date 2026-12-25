@@ -27,4 +27,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Optional repeat search with a limit, off by default because it lowered the score
 - Read-only lookups for a customer's own orders and the store's products
 - An agent that chooses between policy answers, orders and products, with a step limit
+- Refunds with every rule checked in code, and a command for a person to decide large ones
 - A second Groq model as a backup, with its own free daily limit

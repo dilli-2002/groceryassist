@@ -96,7 +96,7 @@ uv run pre-commit install
 cp .env.example .env
 ```
 
-Then change both passwords in `.env`. Git ignores that file.
+Then change the three database passwords in `.env`. Git ignores that file.
 
 **Check:** `uv run pytest -m "not integration"` and
 `uv run pre-commit run --all-files` pass.
@@ -110,9 +110,18 @@ docker compose up -d --wait
 uv run alembic upgrade head
 ```
 
-The first start creates a read-only user, and Alembic creates the tables. Later
+The first start creates two limited users, and Alembic creates the tables. Later
 changes to the `.env` passwords do not affect a database that already exists. To
 start again, run `docker compose down --volumes`, which **deletes all its data**.
+
+If your database is older than the refund tool, add its user once, after adding
+`POSTGRES_REFUNDS_PASSWORD` and `DATABASE_REFUNDS_URL` to `.env`:
+
+```bash
+docker compose up -d --wait
+docker compose exec db sh -c \
+  'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/02-refunds-role.sql'
+```
 
 To change the tables, create a new migration and fill in both functions:
 

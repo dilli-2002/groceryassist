@@ -3,7 +3,8 @@
 An AI customer support agent for a **fictional** online grocery store.
 
 **Status:** [the agent](#the-agent) answers questions about policies, orders and
-products from the command line. Refunds, the chat page and the rest are not built yet.
+products, and requests [refunds](#refunds), from the command line. The chat page and the
+rest are not built yet.
 
 ## Features, built and planned
 
@@ -105,9 +106,10 @@ uv run python -m evals.agent final --model groq/openai/gpt-oss-120b --pause 20
 - **It always stops:** after four rounds of lookups, it must answer.
 - **It cannot switch customer:** the customer number comes from our code, and a tool
   call that tries to add one is refused.
-- **It cannot change anything yet.** Refunds come next.
+- **It can request refunds, but not decide them:** see below.
 
-Final scores on 12 messages that played no part in writing the instructions:
+Final scores on 12 messages that played no part in writing the instructions, measured
+before the agent could request refunds:
 
 | | Local `llama3.2:3b` | Groq `gpt-oss-120b` |
 |---|---|---|
@@ -117,9 +119,39 @@ Final scores on 12 messages that played no part in writing the instructions:
 Twelve messages is a small test, so this does not mean it is always right. The local
 model is a last resort: it invented delivery times that are not in our policies.
 
-**Known mistake:** asked about a late order from two months ago, Groq said a refund was
-still possible. It read the late delivery policy but not the separate 48-hour limit. The
-refund tool must check that limit in code, not leave it to the AI.
+## Refunds
+
+The AI passes on what the customer asked for. [Ordinary code](src/groceryassist/refunds.py)
+checks every rule:
+
+- Only the customer's own delivered orders, within 48 hours
+- Late deliveries must really be late, and items must be in the order
+- Each problem counts once
+- Under $50 is automatic. From $50, a person decides. Refunds on one order are added up,
+  so splitting a large one does not avoid the check.
+
+```bash
+uv run python -m groceryassist.agent --customer ID "my eggs were cracked, please refund them"
+uv run python -m groceryassist.refunds list
+uv run python -m groceryassist.refunds approve REFUND_ID
+```
+
+The tool's database user can add refunds, but cannot change them or claim that a person
+approved one. No real money moves. [ADR 0005](docs/adr/0005-keep-waiting-refunds-in-the-database.md)
+explains why the refund waits instead of the chat.
+
+Final scores on 8 refund messages that played no part in writing the instructions:
+
+| | Local `llama3.2:3b` | Groq `qwen3.8-27b` |
+|---|---|---|
+| Chose the right tools | 7 of 8 | 7 of 8 |
+| Right refund, or rightly none | 4 of 8 | 7 of 8 |
+
+- Groq's one mistake was asking for the order number instead of looking it up.
+- The main model, `gpt-oss-120b`, had no free requests left that day. It is not measured
+  on refunds yet.
+- Weaker models sometimes said a refund was approved when they had only checked it. If
+  nothing was saved, our code now adds "No refund has been made." to the reply.
 
 ## Docs
 

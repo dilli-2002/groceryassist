@@ -1,0 +1,256 @@
+"""The refund rules, and the database limits behind them."""
+
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import psycopg
+import pytest
+from alembic import command
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+from groceryassist.config import Settings
+from groceryassist.refunds import (
+    Claim,
+    PastRefund,
+    Refunds,
+    decide,
+    decide_waiting,
+    waiting_refunds,
+)
+from groceryassist.store import Order, OrderItem, OrderSummary
+from tests.database import alembic_config, temporary_database
+
+TEST_DATABASE = "groceryassist_test_refunds"
+DELIVERED = datetime(2026, 12, 1, 19, 30, tzinfo=UTC)
+SOON = DELIVERED + timedelta(hours=1)
+CUSTOMER = 1
+
+
+def make_order(delivered_at: datetime | None = DELIVERED, late: bool = True) -> Order:
+    slot_end = DELIVERED - timedelta(minutes=30 if late else 0)
+    items = (OrderItem("Eggs", 3, Decimal("6.40")), OrderItem("Salmon", 4, Decimal("12.50")))
+    total = sum((item.quantity * item.unit_price for item in items), Decimal(0))  # 69.20
+    status = "delivered" if delivered_at else "scheduled"
+    start = slot_end - timedelta(hours=2)
+    return Order(OrderSummary(7, status, start, slot_end, delivered_at, total), items)
+
+
+def past(reason: str, amount: str, status: str = "paid", **items: int) -> PastRefund:
+    return PastRefund(reason, status, Decimal(amount), items)
+
+
+def damaged(**items: int) -> Claim:
+    return Claim(7, "damaged_item", items)
+
+
+@pytest.mark.parametrize(
+    ("claim", "amount", "outcome"),
+    [
+        (damaged(Eggs=1), "6.40", "paid"),
+        (damaged(Salmon=3, Eggs=1), "43.90", "paid"),
+        (damaged(Salmon=4), "50.00", "waiting"),  # exactly the limit needs a person
+        (Claim(7, "late_delivery"), "6.92", "paid"),
+    ],
+)
+def test_amounts_and_the_limit(claim: Claim, amount: str, outcome: str) -> None:
+    decision = decide(make_order(), [], claim, SOON)
+    assert (decision.outcome, decision.amount) == (outcome, Decimal(amount))
+
+
+def test_small_late_orders_get_the_minimum() -> None:
+    order = make_order()
+    summary = OrderSummary(
+        7, "delivered", DELIVERED, order.summary.slot_end, DELIVERED, Decimal("4.00")
+    )
+    decision = decide(Order(summary, ()), [], Claim(7, "late_delivery"), SOON)
+    assert decision.amount == 1
+
+
+@pytest.mark.parametrize(
+    ("order", "claim", "now", "reason"),
+    [
+        (None, damaged(Eggs=1), SOON, "no order 7"),
+        (make_order(delivered_at=None), damaged(Eggs=1), SOON, "has not been delivered"),
+        (make_order(), damaged(Eggs=1), DELIVERED + timedelta(hours=48, seconds=1), "48 hours"),
+        (make_order(late=False), Claim(7, "late_delivery"), SOON, "not late"),
+        (make_order(), damaged(), SOON, "which items"),
+        (make_order(), damaged(Caviar=1), SOON, "not in this order"),
+        (make_order(), damaged(Eggs=4), SOON, "Only 3"),
+        (make_order(), damaged(Eggs=0), SOON, "1 or more"),
+        (make_order(), damaged(Eggs=-1), SOON, "1 or more"),
+    ],
+)
+def test_refused(order: Order | None, claim: Claim, now: datetime, reason: str) -> None:
+    decision = decide(order, [], claim, now)
+    assert decision.outcome == "refused"
+    assert decision.amount == 0
+    assert reason in decision.explanation
+
+
+def test_last_moment_still_counts() -> None:
+    last = DELIVERED + timedelta(hours=48)
+    assert decide(make_order(), [], damaged(Eggs=1), last).outcome == "paid"
+
+
+@pytest.mark.parametrize(
+    ("before", "claim", "outcome"),
+    [
+        # Splitting a large refund: the second part goes to a person.
+        ([past("damaged_item", "37.50", Salmon=3)], damaged(Salmon=1), "waiting"),
+        ([past("damaged_item", "37.50", Salmon=3)], damaged(Eggs=1), "paid"),
+        ([past("damaged_item", "50.00", "waiting", Salmon=4)], damaged(Eggs=1), "waiting"),
+        ([past("damaged_item", "50.00", "declined", Salmon=4)], damaged(Eggs=1), "waiting"),
+        # The same problem again.
+        ([past("damaged_item", "6.40", Eggs=1)], damaged(Eggs=2), "paid"),
+        ([past("damaged_item", "6.40", Eggs=1)], damaged(Eggs=3), "refused"),
+        ([past("missing_item", "19.20", Eggs=3)], damaged(Eggs=1), "refused"),
+        ([past("damaged_item", "50.00", "declined", Salmon=4)], damaged(Salmon=1), "refused"),
+        ([past("late_delivery", "6.92")], Claim(7, "late_delivery"), "refused"),
+        ([past("late_delivery", "6.92")], damaged(Eggs=1), "paid"),
+        # Old refunds do not say which item they were for.
+        ([past("damaged_item", "6.40")], damaged(Eggs=1), "waiting"),
+        ([past("damaged_item", "6.40")], Claim(7, "late_delivery"), "paid"),
+    ],
+)
+def test_earlier_refunds_count(before: list[PastRefund], claim: Claim, outcome: str) -> None:
+    assert decide(make_order(), before, claim, SOON).outcome == outcome
+
+
+@pytest.fixture(scope="module")
+def owner_url() -> Iterator[str]:
+    with temporary_database(TEST_DATABASE) as url:
+        command.upgrade(alembic_config(url), "head")
+        yield url
+
+
+@pytest.fixture
+def owner(owner_url: str) -> Iterator[psycopg.Connection]:
+    """A store with one late order, the same as make_order."""
+    with psycopg.connect(owner_url, autocommit=True) as connection:
+        connection.execute(
+            "TRUNCATE customers, products, orders, order_items, complaints, refunds, refund_items"
+        )
+        connection.execute("""
+            INSERT INTO customers VALUES (1, 'Mei', 'a@example.com', 'Quillwood', 7, '2026-01-01'),
+                                         (2, 'Tom', 'b@example.com', 'Quillwood', 7, '2026-01-01');
+            INSERT INTO products VALUES (1, 'Eggs', 'Dairy', 9.99), (2, 'Salmon', 'Seafood', 9.99);
+        """)
+        order = make_order().summary
+        connection.execute(
+            "INSERT INTO orders VALUES (7, 1, 'delivered', %s, %s, %s, %s, 7, %s)",
+            (order.slot_start, order.slot_start, order.slot_end, DELIVERED, order.total_amount),
+        )
+        connection.execute("INSERT INTO order_items VALUES (7, 1, 3, 6.40), (7, 2, 4, 12.50)")
+        yield connection
+
+
+def connect_as_tool() -> psycopg.Connection:
+    conninfo = make_conninfo(str(Settings().database_refunds_url), dbname=TEST_DATABASE)
+    return psycopg.connect(conninfo, autocommit=True)
+
+
+@pytest.fixture
+def refunds(owner: psycopg.Connection) -> Iterator[Refunds]:
+    with connect_as_tool() as connection:
+        yield Refunds(connection)
+
+
+def saved(owner: psycopg.Connection) -> list[tuple[object, ...]]:
+    return owner.execute(
+        "SELECT status, decided_by, amount::text, category, message FROM refunds "
+        "JOIN complaints USING (complaint_id) ORDER BY refund_id"
+    ).fetchall()
+
+
+@pytest.mark.integration
+def test_small_refund_is_paid_and_saved(owner: psycopg.Connection, refunds: Refunds) -> None:
+    decision = refunds.request(CUSTOMER, damaged(Eggs=2), "They broke", SOON)
+
+    assert decision.outcome == "paid"
+    assert decision.refund_id and decision.refund_id > 1_000_000
+    assert saved(owner) == [("paid", "rule", "12.80", "damaged_item", "They broke")]
+    assert refunds.past(7) == [past("damaged_item", "12.80", Eggs=2)]
+
+
+@pytest.mark.integration
+def test_checking_saves_nothing(owner: psycopg.Connection, refunds: Refunds) -> None:
+    assert refunds.check(CUSTOMER, damaged(Eggs=1), SOON).outcome == "paid"
+    assert saved(owner) == []
+
+
+@pytest.mark.integration
+def test_refused_refund_saves_nothing(owner: psycopg.Connection, refunds: Refunds) -> None:
+    assert refunds.request(2, damaged(Eggs=1), "Not mine", SOON).outcome == "refused"
+    assert saved(owner) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("approve", "status"), [(True, "paid"), (False, "declined")])
+def test_large_refund_waits_for_a_person(
+    owner: psycopg.Connection, refunds: Refunds, approve: bool, status: str
+) -> None:
+    refund_id = refunds.request(CUSTOMER, damaged(Salmon=4), "All off", SOON).refund_id
+    assert refund_id
+    assert saved(owner)[0][:2] == ("waiting", None)
+    [waiting] = waiting_refunds(owner)
+    assert (waiting.refund_id, waiting.message) == (refund_id, "All off")
+    assert waiting.amount == 50
+
+    assert decide_waiting(owner, refund_id, approve)
+    assert saved(owner)[0][:2] == (status, "person")
+    assert waiting_refunds(owner) == []
+    # Nobody can decide twice, or change an automatic refund.
+    assert not decide_waiting(owner, refund_id, not approve)
+    assert saved(owner)[0][:2] == (status, "person")
+
+
+@pytest.mark.integration
+def test_requests_at_the_same_time_are_added_up(owner: psycopg.Connection) -> None:
+    def ask(_: int) -> str:
+        with connect_as_tool() as connection:
+            tool = Refunds(connection)
+            return tool.request(CUSTOMER, damaged(Salmon=1, Eggs=1), "Bad", SOON).outcome
+
+    with ThreadPoolExecutor(4) as pool:
+        outcomes = sorted(pool.map(ask, range(4)))
+    # 18.90 each: two fit under $50, the third needs a person, and no eggs are left after that.
+    assert outcomes == ["paid", "paid", "refused", "waiting"]
+
+
+@pytest.mark.integration
+def test_refunds_need_autocommit(owner_url: str) -> None:
+    with psycopg.connect(owner_url) as connection, pytest.raises(ValueError, match="autocommit"):
+        Refunds(connection)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "query",
+    [
+        "UPDATE refunds SET status = 'paid'",
+        "DELETE FROM refunds",
+        "UPDATE orders SET total_amount = 0",
+        "INSERT INTO orders SELECT * FROM orders",
+        "SELECT * FROM customers",
+        "ALTER TABLE refunds DISABLE ROW LEVEL SECURITY",
+        "SET ROLE groceryassist",
+        # Pretending that a person approved it.
+        "INSERT INTO refunds (complaint_id, amount, status, decided_by, requested_at) "
+        "VALUES (1, 500, 'paid', 'person', now())",
+    ],
+)
+def test_refund_user_is_limited(refunds: Refunds, query: str) -> None:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        refunds.connection.execute(sql.SQL(query))
+
+
+@pytest.mark.integration
+def test_large_automatic_refund_is_refused_by_the_database(refunds: Refunds) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation):
+        refunds.connection.execute(
+            "INSERT INTO refunds (complaint_id, amount, status, decided_by, requested_at) "
+            "VALUES (1, 50, 'paid', 'rule', now())"
+        )

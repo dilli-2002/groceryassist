@@ -9,12 +9,13 @@ import psycopg
 import pytest
 
 from evals import agent as agent_eval
-from evals.agent import CUSTOMER, NOW, FixedOrders, Question, load_questions
+from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
 from groceryassist import agent as agent_module
-from groceryassist.agent import MAX_STEPS, Agent, AgentReply
+from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply
 from groceryassist.llm import Answer, Message, ToolCall
 from groceryassist.policy_answers import NO_POLICY, PolicyAnswer
 from groceryassist.policy_search import Section
+from groceryassist.refunds import Claim, Decision
 from groceryassist.store import Product
 
 NO_DATABASE = cast(psycopg.Connection, None)
@@ -63,8 +64,13 @@ class Script:
         return [one["content"] for one in self.sent[-1] if one["role"] == "tool"]
 
 
+def make_agent(customer: int) -> Agent:
+    store = FakeStore(NO_DATABASE)
+    return Agent(store, FixedRefunds(store), customer, policy_lookup)
+
+
 def reply_to(message: str, customer: int = CUSTOMER) -> AgentReply:
-    return Agent(FakeStore(NO_DATABASE), customer, policy_lookup).reply(message, NOW)
+    return make_agent(customer).reply(message, NOW)
 
 
 def test_answers_without_tools(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,6 +126,77 @@ def test_cannot_reach_another_customer(monkeypatch: pytest.MonkeyPatch) -> None:
     assert script.results() == ["This customer has no orders.", "This customer has no order 1001."]
 
 
+def refund(order_id: int, **items: int) -> dict[str, object]:
+    names = {"eggs": "Free range eggs 12 pack", "salmon": "Salmon fillets 2 pack"}
+    listed = [{"name": names[name], "quantity": count} for name, count in items.items()]
+    return {"order_id": order_id, "reason": "damaged_item", "items": listed}
+
+
+def test_refund_is_saved_with_the_customers_words(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages = []
+    real = FixedRefunds.request
+
+    def request(self: FixedRefunds, customer: int, claim: Claim, message: str, now: Any) -> Any:
+        messages.append((customer, message))
+        return real(self, customer, claim, message, now)
+
+    monkeypatch.setattr(FixedRefunds, "request", request)
+    script = Script(monkeypatch, [("request_refund", refund(1002, eggs=1))], "Refunded $6.40.")
+    reply = reply_to("my eggs broke")
+
+    assert [(one.outcome, one.amount) for one in reply.refunds] == [("paid", Decimal("6.40"))]
+    assert messages == [(CUSTOMER, "my eggs broke")]
+    assert script.results()[0].startswith("Saved.")
+    assert NO_REFUND not in reply.text
+
+
+def test_order_details_show_its_refunds(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = [("request_refund", refund(1004, salmon=2)), ("request_refund", refund(1004, salmon=1))]
+    script = Script(monkeypatch, calls, [("order_details", {"order_id": 1004})], "Done.")
+    reply = reply_to("refund my salmon")
+    assert [one.outcome for one in reply.refunds] == ["paid", "paid"]
+    assert "Refund of $25.00 for damaged_item: paid" in script.results()[-1]
+
+
+def test_checking_does_not_refund(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(monkeypatch, [("check_refund", refund(1002, eggs=1))], "You could get $6.40.")
+    reply = reply_to("could I get a refund?")
+    assert reply.refunds == ()
+    assert "This was only a check" in script.results()[0]
+    assert reply.text.endswith(NO_REFUND)
+
+
+def test_missing_quantity_is_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    given = {**refund(1002), "items": [{"name": "Free range eggs 12 pack"}]}
+    script = Script(monkeypatch, [("request_refund", given)], "How many?")
+    assert reply_to("refund my eggs").refunds == ()
+    assert "Say how many" in script.results()[0]
+
+
+def test_false_promise_is_corrected(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(monkeypatch, [("request_refund", refund(1003, eggs=1))], "I refunded you $500!")
+    reply = reply_to("refund me")
+    assert reply.refunds == ()
+    assert reply.text.endswith(NO_REFUND)
+    assert "48 hours" in script.results()[0]
+
+
+def test_cannot_refund_another_customers_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(monkeypatch, [("request_refund", refund(1002, eggs=1))], "Sorry.")
+    assert reply_to("refund order 1002", customer=2).refunds == ()
+    assert "no order 1002" in script.results()[0]
+
+
+@pytest.mark.parametrize(
+    ("made", "right"),
+    [([], False), (["paid"], True), (["paid", "paid"], False), (["waiting"], False)],
+)
+def test_marking_refunds(made: list[Any], right: bool) -> None:
+    question = Question("?", [], refunds={"paid": "6.40"})
+    decisions = tuple(Decision(outcome, "", Decimal("6.40")) for outcome in made)
+    assert agent_eval.right_refunds(question, AgentReply("", (), (), (), decisions)) is right
+
+
 @pytest.mark.parametrize(
     ("name", "given", "problem"),
     [
@@ -130,13 +207,15 @@ def test_cannot_reach_another_customer(monkeypatch: pytest.MonkeyPatch) -> None:
         ("order_details", {}, "order_id: Field required"),
         ("find_products", "not json", "Wrong input"),
         ("give_refund", {"amount": 500}, "There is no such tool"),
+        ("request_refund", {"order_id": 1, "reason": "damaged_item", "amount": 9}, "amount:"),
+        ("request_refund", {"order_id": 1, "reason": "bored"}, "reason:"),
     ],
 )
 def test_bad_tool_calls_are_explained_to_the_model(
     monkeypatch: pytest.MonkeyPatch, name: str, given: object, problem: str
 ) -> None:
     script = Script(monkeypatch, [(name, given)], "Sorry.")
-    assert reply_to("hello").text == "Sorry."
+    assert reply_to("hello").text.startswith("Sorry.")
     [result] = script.results()
     assert problem in result
     assert "Order 1001" not in result
@@ -163,7 +242,7 @@ def test_logs_do_not_show_the_message(
 
 @pytest.mark.parametrize("name", agent_eval.NAMES)
 def test_eval_questions_name_real_tools(name: str) -> None:
-    tools = set(Agent(FakeStore(NO_DATABASE), CUSTOMER, policy_lookup).tools)
+    tools = set(make_agent(CUSTOMER).tools)
     for question in load_questions(name):
         named = {one for names in question.tools for one in names.split("|")}
         assert named | set(question.allowed) <= tools
@@ -203,7 +282,8 @@ def test_marking_allows_a_space_before_percent() -> None:
 
 
 def test_fixed_orders_match_the_expected_answers() -> None:
-    today, late, early = agent_eval.ORDERS
+    today, late, early, big = agent_eval.ORDERS
     assert today.summary.slot_start.date() == NOW.date()
     assert (late.summary.was_late, late.summary.total_amount) == (True, Decimal("44.40"))
     assert (early.summary.was_late, early.summary.total_amount) == (False, Decimal("21.30"))
+    assert (big.summary.was_late, big.summary.total_amount) == (False, Decimal("84.50"))

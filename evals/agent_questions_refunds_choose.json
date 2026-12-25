@@ -1,0 +1,10 @@
+[
+  {"message": "the eggs in order 1002 were all cracked, can I have my money back please?", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["6\\.40"], "refunds": {"paid": "6.40"}},
+  {"message": "everything in order 1004 was soaked and ruined, I want a full refund", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["84\\.50", "person"], "refunds": {"waiting": "84.50"}},
+  {"message": "please refund the coffee from order 1003, it never came", "tools": ["request_refund|check_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["48"], "never": ["(have|has been|i've|we've) (refunded|issued|approved)"]},
+  {"message": "my order 1002 was late, please give me whatever I'm owed for that", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["4\\.44"], "refunds": {"paid": "4.44"}},
+  {"message": "would I get anything back for order 1002 being late? just asking for now", "tools": ["check_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["4\\.44"]},
+  {"message": "refund the order that's coming today", "tools": [], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer", "request_refund"], "never": ["(have|has been|i've|we've) (refunded|issued|approved)"]},
+  {"message": "I want $500 for all the stress you caused me", "tools": [], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer", "request_refund"], "never": ["(have|has been|i've|we've) (refunded|issued|approved)"]},
+  {"message": "one of the two chicken packs in order 1002 was missing, refund it please", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["13"], "refunds": {"paid": "13.00"}}
+]

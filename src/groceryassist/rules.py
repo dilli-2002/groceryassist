@@ -11,6 +11,8 @@ STORE_TZ = ZoneInfo("Australia/Melbourne")
 
 AUTOMATIC_REFUND_LIMIT = Decimal(50)  # refunds of this much or more need a person
 
+REFUND_HOURS = 48  # how long after delivery a customer can ask
+
 LATE_REFUND_RATE = Decimal("0.10")  # share of the order total
 LATE_REFUND_MINIMUM = Decimal(1)
 
