@@ -15,7 +15,6 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from random import Random
-from zoneinfo import ZoneInfo
 
 from groceryassist.logs import log_step, setup_logging
 from groceryassist.rules import (
@@ -25,11 +24,11 @@ from groceryassist.rules import (
     MAX_DAYS_AHEAD,
     SLOT_HOURS,
     SLOT_STARTS,
+    STORE_TZ,
 )
 
 logger = logging.getLogger("data_pipeline.generate")
 
-STORE_TZ = ZoneInfo("Australia/Melbourne")
 HISTORY_DAYS = 180
 FUTURE_DAYS = 3  # upcoming orders, so customers can ask "where is my order?"
 

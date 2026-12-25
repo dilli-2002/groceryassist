@@ -12,23 +12,13 @@ from alembic import command
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from data_pipeline.generate import Row, Tables, add_bad_rows, generate, to_tables
+from data_pipeline.generate import Tables, add_bad_rows, generate, to_tables
 from groceryassist.config import Settings
-from tests.database import alembic_config, temporary_database
+from tests.database import alembic_config, insert, temporary_database
 
 pytestmark = pytest.mark.integration
 
 TEST_DATABASE = "groceryassist_test"
-
-
-def insert(connection: psycopg.Connection, table: str, rows: list[Row]) -> None:
-    query = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
-        sql.Identifier(table),
-        sql.SQL(", ").join(map(sql.Identifier, rows[0])),
-        sql.SQL(", ").join(sql.Placeholder() * len(rows[0])),
-    )
-    with connection.cursor() as cursor:
-        cursor.executemany(query, [list(row.values()) for row in rows])
 
 
 def describe_schema(database_url: str) -> list[tuple[object, ...]]:
