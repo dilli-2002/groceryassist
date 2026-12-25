@@ -99,7 +99,7 @@ def ask_model(
         options["api_key"] = key
     if is_local(model):
         options["api_base"] = settings.ollama_url
-        options["temperature"] = 0  # the same question gets the same answer
+        options["temperature"] = 0  # the steadiest answers, but they can still vary a little
         options["keep_alive"] = "30m"  # loading the model again takes 10 seconds or more
 
     started = time.perf_counter()

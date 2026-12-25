@@ -75,6 +75,12 @@ model (`llama3.2:3b`) scored:
 One of the two mistakes named the right source but stated the rule wrongly, so a
 source alone does not prove an answer is right. Gemini and Groq are not measured yet.
 
+Longer messages with a story around the question are harder: 8 of 12 covered and 8 of
+12 not covered. We also built a version that rewords the search and tries again. It
+made up more answers, so it is off: see
+[ADR 0004](docs/adr/0004-do-not-search-again-by-default.md). Scores can move by a
+question between runs.
+
 ## Docs
 
 - [Development setup](docs/setup.md)
