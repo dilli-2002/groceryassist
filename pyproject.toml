@@ -7,6 +7,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "psycopg[binary]>=3.3.11",
     "pydantic-settings>=2.16.4",
 ]
@@ -51,5 +52,8 @@ select = [
 
 [tool.mypy]
 strict = true
-files = ["src", "data_pipeline", "tests"]
+files = ["src", "data_pipeline", "db", "tests"]
 plugins = ["pydantic.mypy"]
+
+[tool.alembic]
+script_location = "%(here)s/db/migrations"

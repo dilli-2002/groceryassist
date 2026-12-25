@@ -100,10 +100,20 @@ Linting, formatting and type checks now run before every commit.
 
 ```bash
 docker compose up -d --wait
+uv run alembic upgrade head
 ```
 
-The first start creates the tables and a read-only user. Later changes to
-`.env` passwords or `db/init/` do not affect a database that already exists. To
+The first start creates a read-only user, and Alembic creates the tables. Later
+changes to the `.env` passwords do not affect a database that already exists. To
 start again, run `docker compose down --volumes`, which **deletes all its data**.
+
+To change the tables, create a new migration and fill in both functions:
+
+```bash
+uv run alembic revision --rev-id 0002 -m "describe the change"
+```
+
+Never edit a migration that is already on `main`. `uv run alembic downgrade -1`
+undoes the latest one, including any data in tables it created.
 
 **Check:** `uv run pytest` passes, including the database tests.
