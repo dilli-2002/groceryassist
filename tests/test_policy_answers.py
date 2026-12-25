@@ -172,6 +172,12 @@ def test_marking_is_strict(text: str, source: Section | None, problem: str | Non
     assert problem_with(question, PolicyAnswer(text, source, "fake")) == problem
 
 
+def test_marking_understands_short_forms() -> None:
+    question = Question("Am I charged?", [SECTIONS[1].title], ["not"])
+    answer = PolicyAnswer("You won\u2019t be charged.", SECTIONS[1], "fake")
+    assert problem_with(question, answer) is None
+
+
 def test_marking_expects_no_answer_without_a_policy() -> None:
     question = Question("Do you sell gift cards?", [], [])
     assert problem_with(question, PolicyAnswer(NO_POLICY, None, "fake")) is None

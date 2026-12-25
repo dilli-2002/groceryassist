@@ -16,7 +16,7 @@ from pathlib import Path
 
 import psycopg
 
-from groceryassist.config import get_settings
+from evals.models import add_model_options, settings_for
 from groceryassist.policy_answers import EXTRA_SEARCHES, PolicyAnswer, answer_question
 
 FOLDER = Path(__file__).parent
@@ -43,6 +43,7 @@ def problem_with(question: Question, answer: PolicyAnswer) -> str | None:
     if answer.source.title not in question.sources:
         return "wrong source"
     text = answer.text.lower().replace("\u2019", "'")
+    text += " " + text.replace("n't", " not")  # so "won't be charged" counts as "not"
     # No digit just before or after, so "5" is not found inside "15".
     if not all(re.search(rf"(?<!\d)(?:{fact})(?!\d)", text) for fact in question.facts):
         return "missing fact"
@@ -53,8 +54,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Measure the policy answers.")
     parser.add_argument("name", nargs="?", choices=NAMES, default="choose")
     parser.add_argument("--extra-searches", type=int, default=EXTRA_SEARCHES)
+    add_model_options(parser)
     args = parser.parse_args()
-    settings = get_settings()
+    settings = settings_for(args)
     counts = {True: [0, 0], False: [0, 0]}  # covered by a policy: [right, total]
     seconds = {True: 0.0, False: 0.0}
     models = set()
@@ -63,6 +65,7 @@ def main() -> None:
             started = time.perf_counter()
             answer = answer_question(connection, question.question, settings, args.extra_searches)
             seconds[bool(question.sources)] += time.perf_counter() - started
+            time.sleep(args.pause)
             models.add(answer.model)
             problem = problem_with(question, answer)
             count = counts[bool(question.sources)]

@@ -41,7 +41,7 @@ around the question:
 - Answers are quicker and use fewer free requests.
 - The local model still makes up answers to messy questions, so it is a backup and
   not good enough for real customers alone.
-- Measure again with Gemini and Groq:
+- Measure again with a larger model:
   `uv run python -m evals.policy_answers messy_final --extra-searches 2`.
 - The sets are small and answers vary slightly between runs, so a difference of one
   question means little.

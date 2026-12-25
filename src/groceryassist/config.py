@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     llm_models: list[str] = [
         "gemini/gemini-3.5-flash-lite",
         "groq/openai/gpt-oss-120b",
+        "groq/openai/gpt-oss-20b",  # weaker, but has its own free daily limit
         "ollama_chat/llama3.2:3b",
     ]
     llm_timeout_seconds: float = Field(default=30, gt=0)
