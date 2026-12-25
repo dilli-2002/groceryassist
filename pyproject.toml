@@ -63,5 +63,9 @@ strict = true
 files = ["src", "data_pipeline", "db", "tests"]
 plugins = ["pydantic.mypy"]
 
+[[tool.mypy.overrides]]
+module = "airflow.*" # installed separately, see docs/setup.md
+ignore_missing_imports = true
+
 [tool.alembic]
 script_location = "%(here)s/db/migrations"

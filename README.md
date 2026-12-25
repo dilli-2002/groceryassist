@@ -42,6 +42,9 @@ day and by delivery slot:
 uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt
 ```
 
+[Airflow](docs/setup.md#9-schedule-the-pipeline-with-airflow) can run all three
+steps every morning.
+
 ## Docs
 
 - [Development setup](docs/setup.md)
