@@ -54,6 +54,27 @@ uv run python -m evals.policy_search  # measure it
 
 It needs a [one-time setup](docs/setup.md#12-make-the-policies-searchable).
 
+## Answers with sources
+
+The AI answers only from the sections it finds, names the one it used, and says so
+when no policy covers the question:
+
+```bash
+uv run python -m groceryassist.policy_answers "when will my refund arrive?"
+uv run python -m evals.policy_answers final  # measure it
+```
+
+On 24 questions that played no part in writing the instructions, the small local
+model (`llama3.2:3b`) scored:
+
+| Questions | Right |
+|---|---|
+| Covered by a policy: right source and facts | 10 of 12 |
+| Not covered: says there is no policy | 12 of 12 |
+
+One of the two mistakes named the right source but stated the rule wrongly, so a
+source alone does not prove an answer is right. Gemini and Groq are not measured yet.
+
 ## Docs
 
 - [Development setup](docs/setup.md)
