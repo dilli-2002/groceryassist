@@ -21,3 +21,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Structured logs with passwords hidden
 - VS Code debug settings
 - One function to ask Gemini, Groq or a local model, with automatic backup
+- Six store policies, with tests that they match the code

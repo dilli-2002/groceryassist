@@ -16,6 +16,8 @@ from pydantic import (
     model_validator,
 )
 
+from groceryassist.rules import AUTOMATIC_REFUND_LIMIT
+
 # These limits match the database columns, so a checked row always fits.
 PositiveInt = Annotated[int, Field(gt=0, le=2_147_483_647)]
 Text = Annotated[str, Field(min_length=1)]
@@ -91,8 +93,8 @@ class Refund(CleanRow):
     def check_decision(self) -> Self:
         if (self.status == "waiting") != (self.decided_by is None):
             raise ValueError("decided_by does not match status")
-        if self.amount >= 50 and self.decided_by == "rule":
-            raise ValueError("refunds of $50 or more need a person")
+        if self.amount >= AUTOMATIC_REFUND_LIMIT and self.decided_by == "rule":
+            raise ValueError(f"refunds of ${AUTOMATIC_REFUND_LIMIT} or more need a person")
         return self
 
 
