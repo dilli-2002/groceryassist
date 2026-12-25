@@ -12,3 +12,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Linting, formatting and type checks before every commit
 - Synthetic data generator with repeatable output
 - Postgres in Docker with the store tables and a read-only user
+- Versioned database changes with Alembic

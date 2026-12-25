@@ -4,11 +4,14 @@ They use a separate database, so your own data is never touched.
 """
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date
-from pathlib import Path
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
+from alembic import command
+from alembic.config import Config
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
@@ -18,7 +21,6 @@ from groceryassist.config import Settings
 pytestmark = pytest.mark.integration
 
 TEST_DATABASE = "groceryassist_test"
-SCHEMA = Path(__file__).parents[1] / "db" / "init" / "02-schema.sql"
 
 
 def insert(connection: psycopg.Connection, table: str, rows: list[Row]) -> None:
@@ -31,6 +33,47 @@ def insert(connection: psycopg.Connection, table: str, rows: list[Row]) -> None:
         cursor.executemany(query, [list(row.values()) for row in rows])
 
 
+def alembic_config(database_url: str) -> Config:
+    config = Config(toml_file="pyproject.toml")
+    config.attributes["database_url"] = database_url
+    return config
+
+
+@contextmanager
+def temporary_database(name: str) -> Iterator[str]:
+    """Create an empty database, give its address, then remove it."""
+    admin_url = str(Settings().database_url)
+    drop = sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name))
+    with psycopg.connect(admin_url, autocommit=True, connect_timeout=5) as admin:
+        admin.execute(drop)
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            address = urlsplit(admin_url)._replace(path=f"/{name}")
+            yield address.geturl()
+        finally:
+            admin.execute(drop)
+
+
+def describe_schema(database_url: str) -> list[tuple[object, ...]]:
+    """Every column, rule, index and permission in the database."""
+    with psycopg.connect(database_url) as connection:
+        return connection.execute("""
+            SELECT 'column', table_name::text, column_name::text,
+                   concat_ws(' ', data_type, numeric_precision, numeric_scale, is_nullable)
+            FROM information_schema.columns WHERE table_schema = 'public'
+            UNION ALL
+            SELECT 'rule', conrelid::regclass::text, conname::text, pg_get_constraintdef(oid)
+            FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+            UNION ALL
+            SELECT 'index', tablename::text, indexname::text, indexdef
+            FROM pg_indexes WHERE schemaname = 'public'
+            UNION ALL
+            SELECT 'permission', table_name::text, grantee::text, privilege_type::text
+            FROM information_schema.role_table_grants WHERE table_schema = 'public'
+            ORDER BY 1, 2, 3, 4
+        """).fetchall()
+
+
 @pytest.fixture(scope="module")
 def clean_tables() -> Tables:
     return to_tables(generate(seed=1, customers=20, orders=200, as_of=date(2026, 12, 1)))
@@ -38,18 +81,13 @@ def clean_tables() -> Tables:
 
 @pytest.fixture(scope="module")
 def database(clean_tables: Tables) -> Iterator[Settings]:
-    """A fresh database holding the clean data."""
-    settings = Settings()
-    drop = sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(TEST_DATABASE))
-    with psycopg.connect(str(settings.database_url), autocommit=True, connect_timeout=5) as admin:
-        admin.execute(drop)
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DATABASE)))
-        with psycopg.connect(make_conninfo(str(settings.database_url), dbname=TEST_DATABASE)) as db:
-            db.execute(SCHEMA.read_bytes())
+    """A fresh database, built by the migrations, holding the clean data."""
+    with temporary_database(TEST_DATABASE) as url:
+        command.upgrade(alembic_config(url), "head")
+        with psycopg.connect(url) as connection:
             for table, rows in clean_tables.items():
-                insert(db, table, rows)
-        yield settings
-        admin.execute(drop)
+                insert(connection, table, rows)
+        yield Settings()
 
 
 @pytest.fixture
@@ -66,6 +104,20 @@ def readonly(database: Settings) -> Iterator[psycopg.Connection]:
     with psycopg.connect(conninfo) as connection:
         yield connection
         connection.rollback()
+
+
+def test_migrations_can_be_undone_and_redone() -> None:
+    with temporary_database("groceryassist_test_migrations") as url:
+        config = alembic_config(url)
+        command.upgrade(config, "head")
+        first = describe_schema(url)
+
+        command.downgrade(config, "base")
+        # Alembic keeps its own table, which records the current version.
+        assert {row[1] for row in describe_schema(url)} == {"alembic_version"}
+
+        command.upgrade(config, "head")
+        assert describe_schema(url) == first
 
 
 def test_generated_data_fits_the_schema(owner: psycopg.Connection, clean_tables: Tables) -> None:
