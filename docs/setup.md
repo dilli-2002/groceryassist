@@ -179,3 +179,16 @@ Free Gemini requests may be used to improve Google's products, so never send rea
 personal data.
 
 **Check:** `uv run python -m groceryassist.llm` lists every model as `works`.
+
+## 12. Make the policies searchable
+
+```bash
+uv run alembic upgrade head
+uv run python -m groceryassist.policy_search --index
+```
+
+The first run downloads a small AI model. Run the second command again whenever a
+policy changes.
+
+**Check:** `uv run python -m groceryassist.policy_search "my eggs were smashed"`
+lists `Damaged items` first.

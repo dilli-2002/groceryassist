@@ -40,6 +40,20 @@ Start each command with `uv run`.
 - [Airflow](docs/setup.md#9-schedule-the-pipeline-with-airflow) can run it every
   morning.
 
+## Policy search
+
+The AI will answer from the [store policies](policies/), so it must find the right
+section even when customers use other words. On 24 questions that played no part in
+choosing the model, the right section was in the top 5 results for 22, against 12
+for ordinary word search.
+
+```bash
+uv run python -m groceryassist.policy_search "my eggs were smashed"
+uv run python -m evals.policy_search  # measure it
+```
+
+It needs a [one-time setup](docs/setup.md#12-make-the-policies-searchable).
+
 ## Docs
 
 - [Development setup](docs/setup.md)
