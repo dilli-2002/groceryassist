@@ -119,3 +119,35 @@ depend on the store tables, so before undoing a migration, remove them with
 `DROP SCHEMA analytics, clean CASCADE`. `dbt build` creates them again.
 
 **Check:** `uv run pytest` passes, including the database tests.
+
+## 9. Schedule the pipeline with Airflow
+
+Airflow lives in its own environment, because it pins its own versions of many
+packages:
+
+```bash
+uv tool install --python 3.12 "apache-airflow==3.4.1" \
+  --with-executables-from apache-airflow-core \
+  --constraints https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt
+```
+
+Start it, and leave this terminal open:
+
+```bash
+scripts/airflow.sh standalone
+```
+
+In a second terminal, switch the daily job on once:
+
+```bash
+scripts/airflow.sh dags unpause daily_store
+```
+
+The page is at <http://localhost:8080>. The user is `admin`, and the password is
+in `~/airflow/simple_auth_manager_passwords.json.generated`.
+
+The job runs at 6am Melbourne time while Airflow and the database are running. If
+the laptop was off at 6am, it runs once when Airflow next starts. **Each run
+rebuilds the whole fake store as of that date**, so individual orders change.
+
+**Check:** `scripts/airflow.sh dags list-import-errors` prints `No data found`.

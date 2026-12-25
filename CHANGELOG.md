@@ -16,3 +16,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Data quality checks, a loader and a quality report
 - Synthetic refunds, with a database rule that refunds of $50 or more need a person
 - dbt models for late-delivery rate and refund rate
+- Daily Airflow job that runs the whole pipeline, with retries
