@@ -24,3 +24,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Six store policies, with tests that they match the code
 - Search the store policies by meaning, with a test set of everyday questions
 - Policy answers that name their source, or say that no policy covers the question
+- Optional repeat search with a limit, off by default because it lowered the score

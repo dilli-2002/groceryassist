@@ -1,23 +1,26 @@
 """Measure the answers: right source, right facts, and no answer when no policy fits.
 
-Run with: uv run python -m evals.policy_answers [choose|final]
+Run with: uv run python -m evals.policy_answers [name] [--extra-searches N]
 
-The "choose" questions are for improving the instructions. The "final" ones are only
-for the score we report.
+The "choose" and "messy_choose" questions are for improving the instructions. The "final"
+and "messy_final" ones are only for the score we report. Messy ones read like real
+messages, with a story around the question.
 """
 
+import argparse
 import json
 import re
-import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
 
 from groceryassist.config import get_settings
-from groceryassist.policy_answers import PolicyAnswer, answer_question
+from groceryassist.policy_answers import EXTRA_SEARCHES, PolicyAnswer, answer_question
 
 FOLDER = Path(__file__).parent
+NAMES = ["choose", "final", "messy_choose", "messy_final"]
 
 
 @dataclass(frozen=True)
@@ -47,13 +50,19 @@ def problem_with(question: Question, answer: PolicyAnswer) -> str | None:
 
 
 def main() -> None:
-    name = sys.argv[1] if len(sys.argv) > 1 else "choose"
+    parser = argparse.ArgumentParser(description="Measure the policy answers.")
+    parser.add_argument("name", nargs="?", choices=NAMES, default="choose")
+    parser.add_argument("--extra-searches", type=int, default=EXTRA_SEARCHES)
+    args = parser.parse_args()
     settings = get_settings()
     counts = {True: [0, 0], False: [0, 0]}  # covered by a policy: [right, total]
+    seconds = {True: 0.0, False: 0.0}
     models = set()
     with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
-        for question in load_questions(name):
-            answer = answer_question(connection, question.question, settings)
+        for question in load_questions(args.name):
+            started = time.perf_counter()
+            answer = answer_question(connection, question.question, settings, args.extra_searches)
+            seconds[bool(question.sources)] += time.perf_counter() - started
             models.add(answer.model)
             problem = problem_with(question, answer)
             count = counts[bool(question.sources)]
@@ -63,9 +72,14 @@ def main() -> None:
                 print(f"{problem}: {question.question}\n    {answer.text}")
                 if answer.source:
                     print(f"    Source: {answer.source.title}")
-    print(f"\nQuestions: {name}. Models: {', '.join(sorted(models))}")
+            for search in answer.searches[1:]:
+                print(f"    Searched again: {search}  ({question.question[:40]})")
+    print(f"\nQuestions: {args.name}. Extra searches: {args.extra_searches}.")
+    print(f"Models: {', '.join(sorted(models))}")
     print(f"Answered correctly when a policy covers it: {counts[True][0]}/{counts[True][1]}")
     print(f"Said there is no policy when none covers it: {counts[False][0]}/{counts[False][1]}")
+    for covered, label in [(True, "covered"), (False, "not covered")]:
+        print(f"Average seconds, {label}: {seconds[covered] / counts[covered][1]:.1f}")
 
 
 if __name__ == "__main__":

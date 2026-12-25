@@ -13,3 +13,9 @@ One entry per session, in my own words.
 - TODO(human): Why does the agent get its own read-only database user?
 - TODO(human): What does it mean that loading twice is safe (idempotent)?
 - TODO(human): Why add up refunds per order before joining them to orders?
+
+## 2026-12-25: Phase 2, policy answers
+
+- TODO(human): What is an embedding, and why did it beat matching words?
+- TODO(human): Why does naming a source not prove that an answer is right?
+- TODO(human): Why did searching again make the answers worse?
