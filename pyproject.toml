@@ -22,7 +22,8 @@ packages = ["src/groceryassist"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]  # lets tests import data_pipeline
-addopts = "--strict-markers"
+# Long tracebacks print function arguments, including database passwords.
+addopts = "--strict-markers --tb=short"
 markers = ["integration: needs the Docker database running"]
 
 [dependency-groups]

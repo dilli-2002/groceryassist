@@ -13,3 +13,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Synthetic data generator with repeatable output
 - Postgres in Docker with the store tables and a read-only user
 - Versioned database changes with Alembic
+- Data quality checks, a loader and a quality report
