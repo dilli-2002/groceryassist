@@ -76,5 +76,5 @@ def test_slots_match_the_code() -> None:
 
 def test_time_limits_agree_between_policies() -> None:
     everything = " ".join(map(one_line, POLICIES))
-    assert set(re.findall(r"(\d+) hours", everything)) == {"48"}
+    assert set(re.findall(r"(\d+) hours", everything)) == {str(rules.REFUND_HOURS)}
     assert set(re.findall(r"(\w+) on the day before", everything)) == {"10pm"}

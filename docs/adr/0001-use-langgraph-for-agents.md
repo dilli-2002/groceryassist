@@ -21,4 +21,5 @@ Use LangGraph. Its graphs have explicit state and can pause and resume.
 
 - Each step can be tested and traced separately.
 - There is more to learn and more code than with a single prompt.
-- Pausing needs saved state, which will live in Postgres.
+- Pausing needs saved state, which will live in Postgres. Refunds do this without
+  pausing the chat: see [ADR 0005](0005-keep-waiting-refunds-in-the-database.md).

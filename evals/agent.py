@@ -1,6 +1,6 @@
 """Measure the agent: does it choose the right tools, and does its answer have the facts?
 
-Run with: uv run python -m evals.agent [choose|final] [--model NAME] [--pause SECONDS]
+Run with: uv run python -m evals.agent [NAME] [--model NAME] [--pause SECONDS]
 
 The orders are fixed here, so the daily data job cannot change the right answers.
 Products and policies come from the database.
@@ -19,14 +19,17 @@ import psycopg
 
 from evals.models import add_model_options, settings_for
 from groceryassist.agent import Agent, AgentReply
+from groceryassist.llm import NoModelAvailableError
 from groceryassist.policy_answers import answer_question
+from groceryassist.refunds import Claim, Decision, PastRefund, Refunds, decide
 from groceryassist.rules import STORE_TZ
 from groceryassist.store import Order, OrderItem, OrderSummary, Store
 
 FOLDER = Path(__file__).parent
-NAMES = ["choose", "final"]
+NAMES = ["choose", "final", "refunds_choose", "refunds_final"]
 NOW = datetime(2026, 12, 1, 12, tzinfo=STORE_TZ)  # a Tuesday
 CUSTOMER = 1
+ATTEMPTS = 3
 
 
 def make_order(
@@ -70,16 +73,47 @@ ORDERS = [
         ("Basmati rice 1kg", 1, "4.50"),
         ("Ground coffee 250g", 1, "9.00"),
     ),
+    make_order(
+        1004,
+        datetime(2026, 11, 29, 17, tzinfo=STORE_TZ),
+        60,
+        ("Laundry powder 2kg", 2, "14.00"),
+        ("Salmon fillets 2 pack", 3, "12.50"),
+        ("Toilet paper 12 pack", 2, "9.50"),
+    ),
 ]
 
 
 class FixedOrders(Store):
     def recent_orders(self, customer_id: int, limit: int = 5) -> list[OrderSummary]:
-        return [order.summary for order in ORDERS][:limit] if customer_id == CUSTOMER else []
+        mine = [order.summary for order in ORDERS] if customer_id == CUSTOMER else []
+        return sorted(mine, key=lambda one: one.slot_start, reverse=True)[:limit]
 
     def order(self, customer_id: int, order_id: int) -> Order | None:
         mine = ORDERS if customer_id == CUSTOMER else []
         return next((order for order in mine if order.summary.order_id == order_id), None)
+
+
+class FixedRefunds(Refunds):
+    """The real rules, but remembers refunds here instead of saving them."""
+
+    def __init__(self, store: Store) -> None:
+        self.store = store
+        self.made: list[tuple[int, PastRefund]] = []
+
+    def check(self, customer_id: int, claim: Claim, now: datetime) -> Decision:
+        order = self.store.order(customer_id, claim.order_id)
+        return decide(order, self.past(claim.order_id), claim, now)
+
+    def request(self, customer_id: int, claim: Claim, message: str, now: datetime) -> Decision:
+        decision = self.check(customer_id, claim, now)
+        if decision.outcome != "refused":
+            saved = PastRefund(claim.reason, decision.outcome, decision.amount, claim.items)
+            self.made.append((claim.order_id, saved))
+        return decision
+
+    def past(self, order_id: int) -> list[PastRefund]:
+        return [refund for number, refund in self.made if number == order_id]
 
 
 @dataclass(frozen=True)
@@ -89,6 +123,7 @@ class Question:
     allowed: list[str] = field(default_factory=list)  # these may be used too
     facts: list[str] = field(default_factory=list)  # all must be in the answer
     never: list[str] = field(default_factory=list)  # none may be in the answer
+    refunds: dict[str, str] = field(default_factory=dict)  # outcome: total, exactly
 
 
 def load_questions(name: str) -> list[Question]:
@@ -109,6 +144,13 @@ def right_answer(question: Question, reply: AgentReply) -> bool:
     return all(has) and not any(re.search(pattern, text) for pattern in question.never)
 
 
+def right_refunds(question: Question, reply: AgentReply) -> bool:
+    totals: dict[str, Decimal] = {}
+    for refund in reply.refunds:
+        totals[refund.outcome] = totals.get(refund.outcome, Decimal(0)) + refund.amount
+    return totals == {outcome: Decimal(total) for outcome, total in question.refunds.items()}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Measure the agent.")
     parser.add_argument("name", nargs="?", choices=NAMES, default="choose")
@@ -116,29 +158,40 @@ def main() -> None:
     args = parser.parse_args()
     settings = settings_for(args)
     questions = load_questions(args.name)
-    tools = answers = steps = 0
+    tools = answers = refunds = steps = 0
     seconds = 0.0
     models: set[str] = set()
     with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
-        agent = Agent(
-            FixedOrders(connection),
-            CUSTOMER,
-            lambda question: answer_question(connection, question, settings),
-            settings,
-        )
+        store = FixedOrders(connection)
         for question in questions:
-            started = time.perf_counter()
-            reply = agent.reply(question.message, NOW)
+            for attempt in range(1, ATTEMPTS + 1):
+                agent = Agent(
+                    store,
+                    FixedRefunds(store),
+                    CUSTOMER,
+                    lambda question: answer_question(connection, question, settings),
+                    settings,
+                )
+                started = time.perf_counter()
+                try:
+                    reply = agent.reply(question.message, NOW)
+                    break
+                except NoModelAvailableError:
+                    if attempt == ATTEMPTS:
+                        raise
+                    time.sleep(61)  # limits per minute are over by then
             seconds += time.perf_counter() - started
             time.sleep(args.pause)
             steps += len(reply.models)
             models.update(reply.models)
             tools += (tools_ok := right_tools(question, reply))
             answers += (answer_ok := right_answer(question, reply))
-            if not (tools_ok and answer_ok):
+            refunds += (refunds_ok := right_refunds(question, reply))
+            if not (tools_ok and answer_ok and refunds_ok):
                 problems = [
                     *([] if tools_ok else ["wrong tools"]),
                     *([] if answer_ok else ["wrong answer"]),
+                    *([] if refunds_ok else ["wrong refund"]),
                 ]
                 print(f"{' and '.join(problems)}: {question.message}")
                 print(f"    {reply.text}\n    Tools: {', '.join(reply.tools_used) or 'none'}")
@@ -146,6 +199,7 @@ def main() -> None:
     print(f"\nQuestions: {args.name}. Models: {', '.join(sorted(models))}")
     print(f"Right tools: {tools}/{count}")
     print(f"Right answer: {answers}/{count}")
+    print(f"Right refund, or rightly none: {refunds}/{count}")
     print(f"Average: {steps / count:.1f} steps, {seconds / count:.1f} seconds")
 
 
