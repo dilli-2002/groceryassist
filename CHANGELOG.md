@@ -22,3 +22,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - VS Code debug settings
 - One function to ask Gemini, Groq or a local model, with automatic backup
 - Six store policies, with tests that they match the code
+- Search the store policies by meaning, with a test set of everyday questions
