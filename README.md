@@ -117,6 +117,10 @@ Final scores on 12 messages that played no part in writing the instructions:
 Twelve messages is a small test, so this does not mean it is always right. The local
 model is a last resort: it invented delivery times that are not in our policies.
 
+**Known mistake:** asked about a late order from two months ago, Groq said a refund was
+still possible. It read the late delivery policy but not the separate 48-hour limit. The
+refund tool must check that limit in code, not leave it to the AI.
+
 ## Docs
 
 - [Development setup](docs/setup.md)

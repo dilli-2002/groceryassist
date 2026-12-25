@@ -43,3 +43,6 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 - A customer could split one $80 problem into two $40 requests, and both would be
   automatic. Decide whether to add up refunds per order before building the refund
   tool.
+- The agent can miss a rule that is in another policy section, such as the 48-hour
+  limit for refunds. The refund tool must check every rule in code. Decide how plain
+  questions about refunds should get the same check.
