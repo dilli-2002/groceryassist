@@ -29,4 +29,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - An agent that chooses between policy answers, orders and products, with a step limit
 - Refunds with every rule checked in code, and a command for a person to decide large ones
 - A web API for chats that remember earlier messages, and for staff to decide refunds
+- An MCP server that shares read-only lookups with other AI apps
 - A second Groq model as a backup, with its own free daily limit

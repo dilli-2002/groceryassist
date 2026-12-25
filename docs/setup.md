@@ -221,3 +221,38 @@ as `customer135@example.com`, with `TEST_CUSTOMER_PASSWORD`, or as `staff` with
 `STAFF_PASSWORD`. Leave the other boxes empty.
 
 **Check:** <http://localhost:8000/v1/health> shows `{"status":"ok"}`.
+
+## 14. Connect an AI app
+
+Any app that supports MCP can start the server itself. Many read a settings file like
+this one. Change the folder to where your project is:
+
+```json
+{
+  "mcpServers": {
+    "groceryassist": {
+      "command": "uv",
+      "args": [
+        "run", "--directory", "/home/you/projects/groceryassist",
+        "python", "-m", "groceryassist.mcp_server", "--customer", "135"
+      ]
+    }
+  }
+}
+```
+
+If the app runs on Windows and the project is in WSL, start `uv` through `wsl.exe`:
+
+```json
+"command": "wsl.exe",
+"args": [
+  "-d", "Ubuntu", "--", "/home/you/.local/bin/uv",
+  "run", "--directory", "/home/you/projects/groceryassist",
+  "python", "-m", "groceryassist.mcp_server", "--customer", "135"
+]
+```
+
+The first policy search takes several seconds, because it loads a small AI model.
+
+**Check:** the app lists five tools, and "what did I order last?" shows the customer's
+orders.

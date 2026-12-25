@@ -118,7 +118,7 @@ def test_bad_messages_are_refused(client: TestClient, body: object) -> None:
     assert FakeAgent.asked == []
 
 
-UNSIGNED = jwt.encode({"sub": "1", "exp": 9999999999}, None, algorithm="none")
+UNSIGNED = jwt.encode({"sub": "1", "exp": 9999999999}, "", algorithm="none")
 NO_EXPIRY = jwt.encode({"sub": "1"}, SECRET, algorithm="HS256")
 
 
