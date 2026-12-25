@@ -45,6 +45,7 @@ Start each command with `uv run`.
 - [Development setup](docs/setup.md)
 - [Design doc](docs/design.md)
 - [Architecture decisions](docs/adr/)
+- [Store policies](policies/), made up for this project
 - [Learning log](LEARNING.md)
 - [Changelog](CHANGELOG.md)
 

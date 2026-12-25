@@ -40,3 +40,6 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 
 - Changing a delivery slot writes to the database, but the current plan says
   only the refund tool may write. Decide this before building the slot tool.
+- A customer could split one $80 problem into two $40 requests, and both would be
+  automatic. Decide whether to add up refunds per order before building the refund
+  tool.

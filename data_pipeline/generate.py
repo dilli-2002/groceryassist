@@ -18,6 +18,14 @@ from random import Random
 from zoneinfo import ZoneInfo
 
 from groceryassist.logs import log_step, setup_logging
+from groceryassist.rules import (
+    AUTOMATIC_REFUND_LIMIT,
+    LATE_REFUND_MINIMUM,
+    LATE_REFUND_RATE,
+    MAX_DAYS_AHEAD,
+    SLOT_HOURS,
+    SLOT_STARTS,
+)
 
 logger = logging.getLogger("data_pipeline.generate")
 
@@ -25,10 +33,8 @@ STORE_TZ = ZoneInfo("Australia/Melbourne")
 HISTORY_DAYS = 180
 FUTURE_DAYS = 3  # upcoming orders, so customers can ask "where is my order?"
 
-SLOT_HOURS = 2
-AUTOMATIC_REFUND_LIMIT = 50  # refunds of this much or more need a person
 PEAK_SLOTS = (17, 19)
-SLOT_POPULARITY = {7: 2, 9: 3, 11: 2, 13: 1, 15: 2, 17: 5, 19: 4}
+SLOT_POPULARITY = dict(zip(SLOT_STARTS, (2, 3, 2, 1, 2, 5, 4), strict=True))
 
 # Made-up suburbs and their distance from the store in km.
 SUBURBS = {
@@ -260,7 +266,7 @@ def make_order(
     slot_end = slot_start + timedelta(hours=SLOT_HOURS)
 
     # as_of is the start of that day, so every order was placed on an earlier day.
-    days_ahead = max(rng.randint(1, 4), (slot_day - as_of).days + 1)
+    days_ahead = max(rng.randint(1, MAX_DAYS_AHEAD), (slot_day - as_of).days + 1)
     placed_at = random_time(rng, slot_day - timedelta(days=days_ahead))
 
     delivered_at = None
@@ -330,7 +336,7 @@ def make_refunds(
             continue
         total, costs = totals[complaint.order_id], item_costs[complaint.order_id]
         if late:
-            amount = max(total / 10, Decimal(1)).quantize(Decimal("0.01"))
+            amount = max(total * LATE_REFUND_RATE, LATE_REFUND_MINIMUM).quantize(Decimal("0.01"))
         elif rng.random() < 0.15:  # the whole order was unusable
             amount = total
         else:
