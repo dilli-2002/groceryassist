@@ -24,7 +24,9 @@ node_modules/
 *.tfstate
 *.tfstate.*
 *.log
-.vscode/
+.vscode/*
+!.vscode/launch.json
+!.vscode/extensions.json
 .idea/
 .DS_Store
 

@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import unquote
 
 from pydantic import Field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,20 @@ class Settings(BaseSettings):
     database_url: PostgresDsn = Field(repr=False)
     # For the agent's lookups. This user cannot change data.
     database_readonly_url: PostgresDsn = Field(repr=False)
+
+    @property
+    def database_password(self) -> str:
+        return password_in(self.database_url)
+
+    @property
+    def passwords(self) -> list[str]:
+        """Everything the logs must hide."""
+        found = [self.database_password, password_in(self.database_readonly_url)]
+        return [password for password in found if password]
+
+
+def password_in(url: PostgresDsn) -> str:
+    return unquote(url.hosts()[0]["password"] or "")
 
 
 @lru_cache

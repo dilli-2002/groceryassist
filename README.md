@@ -2,7 +2,8 @@
 
 An AI customer support agent for a **fictional** online grocery store.
 
-**Status:** Phase 1 (data). The features below are planned, not built yet.
+**Status:** Phase 1 (data) is done: the [data pipeline](#data-pipeline) works. The
+features below are planned, not built yet.
 
 ## Planned features
 
@@ -12,38 +13,32 @@ An AI customer support agent for a **fictional** online grocery store.
 - Predict late deliveries and tag complaints
 - Hand hard cases to a person
 
-## Synthetic data
+## Data pipeline
+
+After the [setup](docs/setup.md), one command builds the whole store:
 
 ```bash
-uv run python -m data_pipeline.generate
+uv run python -m data_pipeline.run
 ```
 
-This writes customers, products, orders, order items, complaints and refunds to
-`data/raw/`. The same `--seed` always gives the same files. Deliveries are late
-more often in evening slots, over long distances and for big orders. A few
-broken rows are added on purpose to test the quality checks; `--bad-rows 0`
-turns them off.
+It runs these steps, and stops if one fails:
 
-With the [database running](docs/setup.md#8-start-the-database), check the files
-and load them:
+| Step | Command to run it alone | What it does |
+|---|---|---|
+| Prepare | `alembic upgrade head` | Creates any missing tables |
+| Generate | `python -m data_pipeline.generate` | Writes synthetic customers, products, orders, order items, complaints and refunds to `data/raw/` |
+| Check and load | `python -m data_pipeline.load` | Loads good rows, moves bad rows to `rejected_rows` with a reason, and prints a quality report |
+| Summarise | `python -m data_pipeline.summaries` | Uses dbt to build late-delivery rate and refund rate by day and by delivery slot |
 
-```bash
-uv run python -m data_pipeline.load
-```
+Start each command with `uv run`.
 
-Good rows go to the store tables. Bad rows go to `rejected_rows` with a reason,
-and a quality report is printed. Each run replaces the previous data. If more
-than 10% of any table is bad, nothing is loaded.
-
-Then build the summary tables, including late-delivery rate and refund rate by
-day and by delivery slot:
-
-```bash
-uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt
-```
-
-[Airflow](docs/setup.md#9-schedule-the-pipeline-with-airflow) can run all three
-steps every morning.
+- The same `--seed` always gives the same files. Deliveries are late more often in
+  evening slots, over long distances and for big orders.
+- A few broken rows are added on purpose to test the quality checks. If more than
+  10% of any table is bad, nothing is loaded.
+- Logs are JSON, one object per line, with passwords hidden.
+- [Airflow](docs/setup.md#9-schedule-the-pipeline-with-airflow) can run it every
+  morning.
 
 ## Docs
 

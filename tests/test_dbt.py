@@ -1,13 +1,9 @@
 """Runs the dbt project, then compares its numbers with the same sums done in Python."""
 
-import os
-import subprocess
-import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import psycopg
 import pytest
@@ -15,9 +11,9 @@ from alembic import command
 from psycopg import sql
 
 from data_pipeline import load as loader
+from data_pipeline import summaries
 from data_pipeline.generate import Dataset, Order, generate, is_late
 from data_pipeline.generate import main as write_files
-from groceryassist.config import Settings
 from tests.database import alembic_config, temporary_database
 
 pytestmark = pytest.mark.integration
@@ -28,27 +24,13 @@ TEST_DATABASE = "groceryassist_test_dbt"
 @pytest.fixture(scope="module")
 def database_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     folder = tmp_path_factory.mktemp("raw")
-    password = Settings().database_url.hosts()[0]["password"]
     with temporary_database(TEST_DATABASE) as url, pytest.MonkeyPatch.context() as patch:
         command.upgrade(alembic_config(url), "head")
         write_files(["--out", str(folder)])
         patch.setenv("DATABASE_URL", url)
         loader.main(["--from", str(folder)])
 
-        result = subprocess.run(  # noqa: S603 - fixed command
-            [
-                Path(sys.executable).with_name("dbt"),
-                "build",
-                "--project-dir=dbt",
-                "--profiles-dir=dbt",
-                f"--target-path={folder / 'target'}",
-            ],
-            env={**os.environ, "POSTGRES_PASSWORD": str(password), "DBT_DATABASE": TEST_DATABASE},
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stdout
-        assert "WARN=0" in result.stdout
+        summaries.main()
         yield url
 
 
