@@ -41,3 +41,7 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 
 - Changing a delivery slot writes to the database, but the current plan says
   only the refund tool may write. Decide this before building the slot tool.
+- The API decides refunds as the database owner, who can change everything. Give staff
+  decisions their own limited user before putting it online.
+- There is no limit on how many messages or sign-in attempts one person can send. Add
+  one before putting it online.

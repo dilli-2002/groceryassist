@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
+        env_ignore_empty=True,  # an empty line in .env means "not set"
         hide_input_in_errors=True,  # keep passwords out of error messages
     )
 
@@ -39,6 +40,11 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     ollama_url: str = "http://localhost:11434"
 
+    # Only the web API needs these.
+    sign_in_secret: SecretStr | None = Field(default=None, min_length=32)
+    test_customer_password: SecretStr | None = Field(default=None, min_length=8)
+    staff_password: SecretStr | None = Field(default=None, min_length=8)
+
     @property
     def database_password(self) -> str:
         return password_in(self.database_url)
@@ -48,7 +54,14 @@ class Settings(BaseSettings):
         """Everything the logs must hide."""
         urls = (self.database_url, self.database_readonly_url, self.database_refunds_url)
         found = [password_in(url) for url in urls]
-        found += [key.get_secret_value() for key in (self.gemini_api_key, self.groq_api_key) if key]
+        others = (
+            self.gemini_api_key,
+            self.groq_api_key,
+            self.sign_in_secret,
+            self.test_customer_password,
+            self.staff_password,
+        )
+        found += [secret.get_secret_value() for secret in others if secret]
         return [secret for secret in found if secret]
 
 

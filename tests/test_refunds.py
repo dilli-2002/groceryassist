@@ -21,7 +21,7 @@ from groceryassist.refunds import (
     waiting_refunds,
 )
 from groceryassist.store import Order, OrderItem, OrderSummary
-from tests.database import alembic_config, temporary_database
+from tests.database import add_small_store, alembic_config, temporary_database
 
 TEST_DATABASE = "groceryassist_test_refunds"
 DELIVERED = datetime(2026, 12, 1, 19, 30, tzinfo=UTC)
@@ -128,22 +128,9 @@ def owner_url() -> Iterator[str]:
 
 @pytest.fixture
 def owner(owner_url: str) -> Iterator[psycopg.Connection]:
-    """A store with one late order, the same as make_order."""
+    """The same order as make_order."""
     with psycopg.connect(owner_url, autocommit=True) as connection:
-        connection.execute(
-            "TRUNCATE customers, products, orders, order_items, complaints, refunds, refund_items"
-        )
-        connection.execute("""
-            INSERT INTO customers VALUES (1, 'Mei', 'a@example.com', 'Quillwood', 7, '2026-01-01'),
-                                         (2, 'Tom', 'b@example.com', 'Quillwood', 7, '2026-01-01');
-            INSERT INTO products VALUES (1, 'Eggs', 'Dairy', 9.99), (2, 'Salmon', 'Seafood', 9.99);
-        """)
-        order = make_order().summary
-        connection.execute(
-            "INSERT INTO orders VALUES (7, 1, 'delivered', %s, %s, %s, %s, 7, %s)",
-            (order.slot_start, order.slot_start, order.slot_end, DELIVERED, order.total_amount),
-        )
-        connection.execute("INSERT INTO order_items VALUES (7, 1, 3, 6.40), (7, 2, 4, 12.50)")
+        add_small_store(connection, DELIVERED)
         yield connection
 
 

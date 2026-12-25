@@ -1,0 +1,286 @@
+"""The web API that a chat page or another program can use.
+
+Run with: uv run uvicorn --factory groceryassist.api:create_app
+Then open http://localhost:8000/docs to try it.
+"""
+
+import secrets
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Annotated, Literal
+
+import jwt
+import psycopg
+from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
+from fastapi.responses import JSONResponse
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+
+from groceryassist.agent import Agent, open_agent
+from groceryassist.config import Settings, get_settings
+from groceryassist.llm import Message, NoModelAvailableError
+from groceryassist.logs import setup_logging
+from groceryassist.refunds import decide_waiting, waiting_refunds
+
+STAFF = "staff"
+SIGN_IN_LASTS = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class User:
+    customer_id: int | None  # None for staff
+
+
+class SignIn:
+    """Test sign-in with shared passwords from .env. Real customers would need real accounts."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.database_url = str(settings.database_readonly_url)
+        self.secret = required(settings.sign_in_secret, "SIGN_IN_SECRET")
+        self.customer_password = required(settings.test_customer_password, "TEST_CUSTOMER_PASSWORD")
+        self.staff_password = required(settings.staff_password, "STAFF_PASSWORD")
+
+    def token(self, name: str, password: str) -> str | None:
+        """A signed note saying who this is. Nobody can change it without our secret."""
+        is_staff = name == STAFF
+        expected = self.staff_password if is_staff else self.customer_password
+        # Takes the same time for every wrong password, so timing gives no hints.
+        if not secrets.compare_digest(password.encode(), expected.encode()):
+            return None
+        subject = STAFF if is_staff else self.find_customer(name)
+        if subject is None:
+            return None
+        claims = {"sub": subject, "exp": datetime.now(UTC) + SIGN_IN_LASTS}
+        return jwt.encode(claims, self.secret, algorithm="HS256")
+
+    def find_customer(self, email: str) -> str | None:
+        with psycopg.connect(self.database_url, connect_timeout=5) as connection:
+            row = connection.execute(
+                "SELECT customer_id FROM customers WHERE email = %s", (email,)
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def user(self, token: str) -> User | None:
+        try:
+            claims = jwt.decode(
+                token, self.secret, algorithms=["HS256"], options={"require": ["exp", "sub"]}
+            )
+        except jwt.InvalidTokenError:
+            return None
+        return User(None if claims["sub"] == STAFF else int(claims["sub"]))
+
+
+def required(value: SecretStr | None, name: str) -> str:
+    if value is None:
+        raise RuntimeError(f"Set {name} in .env. See docs/setup.md, section 13.")
+    return value.get_secret_value()
+
+
+class Conversations:
+    """Remembers recent chats, so "the eggs" makes sense after "which item?".
+
+    Kept in memory: they are lost when the API restarts, and one process must serve them all.
+    """
+
+    LASTS_SECONDS = 3600
+    MOST_MESSAGES = 10  # older ones are dropped, to keep requests to the AI small
+
+    def __init__(self, most: int = 1000, clock: Callable[[], float] = time.monotonic) -> None:
+        self.most = most
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.chats: OrderedDict[str, tuple[int, float, list[Message]]] = OrderedDict()
+
+    def history(self, conversation_id: str, customer_id: int) -> list[Message] | None:
+        """None if it is unknown, too old or someone else's, without saying which."""
+        with self.lock:
+            owner, last_used, messages = self.chats.get(conversation_id, (None, 0.0, []))
+            if owner != customer_id or self.clock() - last_used > self.LASTS_SECONDS:
+                return None
+            return list(messages)
+
+    def add(self, conversation_id: str, customer_id: int, new: Sequence[Message]) -> None:
+        with self.lock:
+            _, _, messages = self.chats.pop(conversation_id, (customer_id, 0.0, []))
+            kept = [*messages, *new][-self.MOST_MESSAGES :]
+            self.chats[conversation_id] = (customer_id, self.clock(), kept)
+            while len(self.chats) > self.most:
+                self.chats.popitem(last=False)  # the one that was used longest ago
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ChatRequest(Body):
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    conversation_id: str | None = Field(default=None, description="Leave out to start a new chat")
+
+
+class RefundMade(BaseModel):
+    refund_id: int
+    amount: Decimal
+    status: Literal["paid", "waiting"]
+
+
+class ChatReply(BaseModel):
+    conversation_id: str
+    reply: str
+    sources: list[str] = Field(description="The policy sections behind the reply")
+    refunds: list[RefundMade] = Field(description="What was really saved, whatever the reply says")
+
+
+class WaitingRefundOut(BaseModel):
+    refund_id: int
+    order_id: int
+    amount: Decimal
+    reason: str
+    message: str
+    requested_at: datetime
+
+
+class RefundDecision(Body):
+    decision: Literal["approve", "decline"]
+
+
+class DecidedRefund(BaseModel):
+    refund_id: int
+    status: Literal["paid", "declined"]
+
+
+class Token(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"  # noqa: S105 - a fixed word, not a password
+
+
+OpenAgent = Callable[[Settings, int], AbstractContextManager[Agent]]
+
+
+def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_agent) -> FastAPI:
+    """Tests pass their own settings and agent here."""
+    if settings is None:
+        settings = get_settings()
+        setup_logging(settings.log_level, settings.secrets)
+    sign_in = SignIn(settings)
+    conversations = Conversations()
+    app = FastAPI(
+        title="GroceryAssist",
+        version="1",
+        description="AI customer support for a fictional online grocery store.",
+    )
+    bearer = OAuth2PasswordBearer(tokenUrl="/v1/sign-in")
+
+    def signed_in(token: Annotated[str, Depends(bearer)]) -> User:
+        user = sign_in.user(token)
+        if user is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Sign in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return user
+
+    def customer(user: Annotated[User, Depends(signed_in)]) -> int:
+        if user.customer_id is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only customers can chat.")
+        return user.customer_id
+
+    def staff(user: Annotated[User, Depends(signed_in)]) -> None:
+        if user.customer_id is not None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only staff can do this.")
+
+    def staff_database() -> Iterator[psycopg.Connection]:
+        with psycopg.connect(str(settings.database_url), connect_timeout=5) as connection:
+            yield connection
+
+    @app.exception_handler(psycopg.OperationalError)
+    def database_is_down(_: Request, __: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "The store is not available. Try again soon."}, 503)
+
+    @app.exception_handler(NoModelAvailableError)
+    def no_model(_: Request, __: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "The assistant is busy. Try again in a minute."}, 503)
+
+    # These are ordinary functions, not async ones, because they wait for the database and
+    # the AI. FastAPI runs them in threads, so one slow chat does not hold up the others.
+
+    @app.get("/v1/health")
+    def health() -> dict[str, str]:
+        """Is the API running, and can it reach the database?"""
+        with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
+            connection.execute("SELECT 1")
+        return {"status": "ok"}
+
+    @app.post("/v1/sign-in")
+    def sign_in_with_password(form: Annotated[OAuth2PasswordRequestForm, Depends()]) -> Token:
+        """Use a customer's email, or "staff", with the test password from .env."""
+        token = sign_in.token(form.username, form.password)
+        if token is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong name or password.")
+        return Token(access_token=token)
+
+    @app.post("/v1/chat")
+    def chat(body: ChatRequest, customer_id: Annotated[int, Depends(customer)]) -> ChatReply:
+        """Send a message. Pass the conversation_id back to continue the same chat."""
+        conversation_id = body.conversation_id or str(uuid.uuid4())
+        history: list[Message] = []
+        if body.conversation_id:
+            found = conversations.history(conversation_id, customer_id)
+            if found is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "Start a new conversation.")
+            history = found
+        with open_agent(settings, customer_id) as agent:
+            answer = agent.reply(body.message, history=history)
+        conversations.add(
+            conversation_id,
+            customer_id,
+            [
+                {"role": "user", "content": body.message},
+                {"role": "assistant", "content": answer.text},
+            ],
+        )
+        return ChatReply(
+            conversation_id=conversation_id,
+            reply=answer.text,
+            sources=list(answer.sources),
+            refunds=[
+                RefundMade.model_validate(
+                    {"refund_id": one.refund_id, "amount": one.amount, "status": one.outcome}
+                )
+                for one in answer.refunds
+            ],
+        )
+
+    @app.get("/v1/refunds/waiting", dependencies=[Depends(staff)])
+    def list_waiting(
+        connection: Annotated[psycopg.Connection, Depends(staff_database)],
+    ) -> list[WaitingRefundOut]:
+        """Staff only: the refunds that need a decision, oldest first."""
+        return [
+            WaitingRefundOut.model_validate(one, from_attributes=True)
+            for one in waiting_refunds(connection)
+        ]
+
+    @app.post("/v1/refunds/{refund_id}/decision", dependencies=[Depends(staff)])
+    def decide_refund(
+        refund_id: Annotated[int, Path(ge=1, le=2_147_483_647)],
+        body: RefundDecision,
+        connection: Annotated[psycopg.Connection, Depends(staff_database)],
+    ) -> DecidedRefund:
+        """Staff only: approve or decline a waiting refund."""
+        if not decide_waiting(connection, refund_id, body.decision == "approve"):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"Refund {refund_id} is not waiting for a decision."
+            )
+        return DecidedRefund(
+            refund_id=refund_id, status="paid" if body.decision == "approve" else "declined"
+        )
+
+    return app

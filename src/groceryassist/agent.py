@@ -7,7 +7,8 @@ import argparse
 import logging
 import operator
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, TypedDict
@@ -17,7 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from groceryassist.config import Settings, get_settings
-from groceryassist.llm import Message, NoModelAvailableError, ToolCall, ask
+from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall, ask
 from groceryassist.logs import setup_logging
 from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, Reason, Refunds, connect_for_refunds
@@ -170,7 +171,10 @@ class Agent:
         graph.add_edge("act", "think")
         self.graph = graph.compile()
 
-    def reply(self, message: str, now: datetime | None = None) -> AgentReply:
+    def reply(
+        self, message: str, now: datetime | None = None, history: Sequence[Message] = ()
+    ) -> AgentReply:
+        """Answer a message. The history is the earlier messages and replies, oldest first."""
         self.now = now or datetime.now(STORE_TZ)
         system = (
             f"{INSTRUCTIONS}\nIt is now {self.now:%A %d %B %Y, %H:%M} in the store's time zone."
@@ -179,6 +183,7 @@ class Agent:
             {
                 "messages": [
                     {"role": "system", "content": system},
+                    *history,
                     {"role": "user", "content": message},
                 ],
                 "calls": (),
@@ -204,7 +209,15 @@ class Agent:
         """Ask the model to answer or to choose tools."""
         last_step = len(state["models"]) == MAX_STEPS - 1
         # Without tools it has to answer, so the agent always stops.
-        answer = ask(state["messages"], self.settings, tools=() if last_step else self.schemas())
+        tools = () if last_step else self.schemas()
+        try:
+            answer = ask(state["messages"], self.settings, tools=tools)
+        except NoModelAvailableError:
+            if not state["refunds"]:
+                raise
+            # The refund is already saved, so the customer must hear about it.
+            text = " ".join(refund.explanation for refund in state["refunds"])
+            answer = Answer(text, "none", 0, 0, 0)
         message: Message = {"role": "assistant", "content": answer.text}
         if answer.tool_calls:
             message["tool_calls"] = [
@@ -220,7 +233,10 @@ class Agent:
     def act(self, state: State) -> dict[str, Any]:
         """Run every tool the model asked for and show it the results."""
         messages, used, sources, refunds = [], [], [], []
-        customer_message = state["messages"][1]["content"]
+        # The whole story, because the last message may only say "the eggs".
+        customer_message = "\n".join(
+            message["content"] for message in state["messages"] if message["role"] == "user"
+        )
         for call in state["calls"]:
             result = self.run_tool(call, customer_message)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
@@ -260,7 +276,10 @@ class Agent:
         ]
 
     def policy_answer(self, given: PolicyInput, _: str) -> ToolResult:
-        answer = self.policy_lookup(given.question)
+        try:
+            answer = self.policy_lookup(given.question)
+        except NoModelAvailableError:
+            return ToolResult("The policies cannot be searched right now.")
         return ToolResult(answer.text, answer.source.title if answer.source else None)
 
     def my_orders(self, _: NoInput, __: str) -> ToolResult:
@@ -314,27 +333,33 @@ def to_claim(given: RefundInput) -> Claim:
     return Claim(given.order_id, given.reason, items)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Ask the agent a question.")
-    parser.add_argument("message")
-    # Stands in for signing in, until there is a real sign-in.
-    parser.add_argument("--customer", type=int, required=True)
-    args = parser.parse_args(argv)
-    settings = get_settings()
-    setup_logging("WARNING", settings.secrets)
-
+@contextmanager
+def open_agent(settings: Settings, customer_id: int) -> Iterator[Agent]:
+    """An agent connected to the database, for one signed-in customer."""
     url = str(settings.database_readonly_url)
     with (
         psycopg.connect(url, connect_timeout=5) as connection,
         connect_for_refunds(settings) as refunds_connection,
     ):
-        agent = Agent(
+        yield Agent(
             Store(connection),
             Refunds(refunds_connection),
-            args.customer,
+            customer_id,
             lambda question: answer_question(connection, question, settings),
             settings,
         )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Ask the agent a question.")
+    parser.add_argument("message")
+    # On the command line, nobody signs in. The web API does check who it is.
+    parser.add_argument("--customer", type=int, required=True)
+    args = parser.parse_args(argv)
+    settings = get_settings()
+    setup_logging("WARNING", settings.secrets)
+
+    with open_agent(settings, args.customer) as agent:
         try:
             reply = agent.reply(args.message)
         except NoModelAvailableError as error:

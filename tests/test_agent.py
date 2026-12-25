@@ -12,7 +12,7 @@ from evals import agent as agent_eval
 from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
 from groceryassist import agent as agent_module
 from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply
-from groceryassist.llm import Answer, Message, ToolCall
+from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall
 from groceryassist.policy_answers import NO_POLICY, PolicyAnswer
 from groceryassist.policy_search import Section
 from groceryassist.refunds import Claim, Decision
@@ -156,6 +156,48 @@ def test_order_details_show_its_refunds(monkeypatch: pytest.MonkeyPatch) -> None
     reply = reply_to("refund my salmon")
     assert [one.outcome for one in reply.refunds] == ["paid", "paid"]
     assert "Refund of $25.00 for damaged_item: paid" in script.results()[-1]
+
+
+def test_earlier_messages_are_remembered(monkeypatch: pytest.MonkeyPatch) -> None:
+    messages = []
+
+    def request(_: FixedRefunds, __: int, ___: Claim, message: str, now: Any) -> Decision:
+        messages.append(message)
+        return Decision("refused", "")
+
+    monkeypatch.setattr(FixedRefunds, "request", request)
+    script = Script(monkeypatch, [("request_refund", refund(1002, eggs=1))], "Done.")
+    history = [
+        {"role": "user", "content": "order 1002 broke"},
+        {"role": "assistant", "content": "Which item?"},
+    ]
+    make_agent(CUSTOMER).reply("the eggs", NOW, history)
+    assert script.sent[0][1:] == [*history, {"role": "user", "content": "the eggs"}]
+    # The person who checks the refund needs the whole story, but only the customer's words.
+    assert messages == ["order 1002 broke\nthe eggs"]
+
+
+def test_saved_refund_is_reported_if_the_ai_stops_working(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(monkeypatch, [("request_refund", refund(1002, eggs=1))])
+
+    def ask(*given: Any, **options: Any) -> Answer:
+        if script.sent:
+            raise NoModelAvailableError
+        return script.ask(*given, **options)
+
+    monkeypatch.setattr(agent_module, "ask", ask)
+    reply = reply_to("refund my eggs")
+    assert "$6.40 is approved" in reply.text
+    assert len(reply.refunds) == 1
+
+
+def test_ai_not_working_is_an_error_when_nothing_was_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    def ask(*_: Any, **__: Any) -> Answer:
+        raise NoModelAvailableError
+
+    monkeypatch.setattr(agent_module, "ask", ask)
+    with pytest.raises(NoModelAvailableError):
+        reply_to("hello")
 
 
 def test_checking_does_not_refund(monkeypatch: pytest.MonkeyPatch) -> None:

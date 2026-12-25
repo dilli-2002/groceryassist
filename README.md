@@ -3,8 +3,8 @@
 An AI customer support agent for a **fictional** online grocery store.
 
 **Status:** [the agent](#the-agent) answers questions about policies, orders and
-products, and requests [refunds](#refunds), from the command line. The chat page and the
-rest are not built yet.
+products, and requests [refunds](#refunds), from the command line or a
+[web API](#the-web-api). The chat page and the rest are not built yet.
 
 ## Features, built and planned
 
@@ -152,6 +152,28 @@ Final scores on 8 refund messages that played no part in writing the instruction
   on refunds yet.
 - Weaker models sometimes said a refund was approved when they had only checked it. If
   nothing was saved, our code now adds "No refund has been made." to the reply.
+
+## The web API
+
+```bash
+uv run uvicorn --factory groceryassist.api:create_app
+```
+
+Then try it at <http://localhost:8000/docs>. It needs a
+[one-time setup](docs/setup.md#13-start-the-web-api).
+
+| Address | Who | What it does |
+|---|---|---|
+| `POST /v1/sign-in` | Everyone | Swaps a name and password for a token that lasts an hour |
+| `POST /v1/chat` | Customers | Sends a message, and returns the reply, its sources and any refunds |
+| `GET /v1/refunds/waiting` | Staff | Lists the refunds that need a decision |
+| `POST /v1/refunds/{id}/decision` | Staff | Approves or declines one |
+| `GET /v1/health` | Everyone | Says if the API can reach the database |
+
+- The customer comes from the signed token, so nobody can ask as someone else.
+- `refunds` lists what was really saved, whatever the AI's text says.
+- Chats are kept in memory for an hour. They are lost when the API restarts.
+- **Sign-in is only for testing:** all the fake customers share one password.
 
 ## Docs
 
