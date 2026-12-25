@@ -43,9 +43,13 @@ class Section:
     content: str
 
     @property
+    def title(self) -> str:
+        return f"{self.policy}: {self.heading}"
+
+    @property
     def text(self) -> str:
-        """What gets embedded. The titles help when the content never names its topic."""
-        return f"{self.policy}: {self.heading}\n{self.content}"
+        """What gets embedded. The title helps when the content never names its topic."""
+        return f"{self.title}\n{self.content}"
 
 
 @dataclass(frozen=True)
@@ -144,7 +148,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     if not matches:
         raise SystemExit("Nothing is indexed yet. Run this with --index first.")
     for match in matches:
-        print(f"{match.score:.2f}  {match.section.policy}: {match.section.heading}")
+        print(f"{match.score:.2f}  {match.section.title}")
 
 
 if __name__ == "__main__":

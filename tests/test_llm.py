@@ -9,12 +9,17 @@ from threading import Thread
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from groceryassist.config import Settings
 from groceryassist.llm import NoModelAvailableError, ask, check_models
 
 URL = "postgresql://user:not-a-real-password@localhost:5432/test"
 QUESTION = [{"role": "user", "content": "My name is Mei. Where is my order?"}]
+
+
+class Colour(BaseModel):
+    colour: str
 
 
 class FakeOllama(BaseHTTPRequestHandler):
@@ -32,9 +37,10 @@ class FakeOllama(BaseHTTPRequestHandler):
         if model == "slow":
             time.sleep(1)
         status = {"busy": 429, "broken": 500, "missing": 404, "badkey": 401}.get(model, 200)
+        content = {"empty": "", "json": '{"colour": "red"}'}.get(model, " Hello! ")
         reply = {
             "model": model,
-            "message": {"role": "assistant", "content": "" if model == "empty" else " Hello! "},
+            "message": {"role": "assistant", "content": content},
             "done": True,
             "prompt_eval_count": 12,
             "eval_count": 3,
@@ -96,6 +102,17 @@ def test_next_model_answers_after_a_problem(settings: Settings, problem: str) ->
     assert answer.model == "ollama_chat/good"
     # Each model is asked once. Repeating would waste free quota.
     assert [request["model"] for request in FakeOllama.requests] == [problem, "good"]
+
+
+def test_answer_in_the_wrong_format_tries_the_next_model(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    answer = ask(QUESTION, using(settings, "good", "json"), Colour)
+
+    assert Colour.model_validate_json(answer.text).colour == "red"
+    assert FakeOllama.requests[0]["format"]["properties"].keys() == {"colour"}
+    # The rejected answer may repeat personal details, so it must not be logged.
+    assert "Hello" not in caplog.text + str([record.__dict__ for record in caplog.records])
 
 
 def test_models_without_a_key_are_skipped(settings: Settings) -> None:

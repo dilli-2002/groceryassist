@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass
 
 from openai import OpenAIError
+from pydantic import BaseModel, ValidationError
 
 from groceryassist.config import Settings, get_settings
 from groceryassist.logs import setup_logging
@@ -43,8 +44,15 @@ class NoModelAvailableError(Exception):
     """Every model failed or has no API key."""
 
 
-def ask(messages: list[Message], settings: Settings | None = None) -> Answer:
-    """Try each model in the order given by the settings."""
+def ask(
+    messages: list[Message],
+    settings: Settings | None = None,
+    answer_format: type[BaseModel] | None = None,
+) -> Answer:
+    """Try each model in the order given by the settings.
+
+    With an answer_format, the text is JSON that is known to match it.
+    """
     settings = settings or get_settings()
     problems = []
     for model in settings.llm_models:
@@ -52,9 +60,9 @@ def ask(messages: list[Message], settings: Settings | None = None) -> Answer:
             problems.append(f"{model}: no API key")
             continue
         try:
-            answer = ask_model(model, messages, settings)
+            answer = ask_model(model, messages, settings, answer_format)
         # LiteLLM turns every provider's errors into these, including time limits.
-        except (OpenAIError, EmptyAnswerError) as error:
+        except (OpenAIError, UnusableAnswerError) as error:
             problems.append(f"{model}: {type(error).__name__}")
             logger.warning("model failed", extra={"details": {"model": model, "error": str(error)}})
             continue
@@ -74,16 +82,24 @@ def ask(messages: list[Message], settings: Settings | None = None) -> Answer:
     raise NoModelAvailableError("; ".join(problems))
 
 
-class EmptyAnswerError(Exception):
-    """The model replied, but with no text."""
+class UnusableAnswerError(Exception):
+    """The model replied, but with no text or in the wrong format."""
 
 
-def ask_model(model: str, messages: list[Message], settings: Settings) -> Answer:
+def ask_model(
+    model: str,
+    messages: list[Message],
+    settings: Settings,
+    answer_format: type[BaseModel] | None = None,
+) -> Answer:
     options: dict[str, object] = {}
+    if answer_format:
+        options["response_format"] = answer_format
     if key := api_key(model, settings):
         options["api_key"] = key
     if is_local(model):
         options["api_base"] = settings.ollama_url
+        options["temperature"] = 0  # the same question gets the same answer
         options["keep_alive"] = "30m"  # loading the model again takes 10 seconds or more
 
     started = time.perf_counter()
@@ -96,7 +112,13 @@ def ask_model(model: str, messages: list[Message], settings: Settings) -> Answer
     )
     text = response.choices[0].message.content
     if not text or not text.strip():
-        raise EmptyAnswerError("empty answer")
+        raise UnusableAnswerError("empty answer")
+    if answer_format:
+        try:
+            answer_format.model_validate_json(text)
+        except ValidationError:
+            # Leave out the details: they quote the answer, which may hold personal data.
+            raise UnusableAnswerError("answer in the wrong format") from None
     return Answer(
         text=text.strip(),
         model=model,
@@ -130,7 +152,7 @@ def check_models(settings: Settings) -> bool:
             try:
                 question = [{"role": "user", "content": "Reply with the word ready."}]
                 result = f"works ({ask_model(model, question, settings).seconds:.1f} seconds)"
-            except (OpenAIError, EmptyAnswerError) as error:
+            except (OpenAIError, UnusableAnswerError) as error:
                 result = f"failed: {type(error).__name__}"
         all_work = all_work and result.startswith("works")
         print(f"{model:<32} {result}")

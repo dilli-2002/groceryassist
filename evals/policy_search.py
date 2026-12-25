@@ -42,7 +42,7 @@ def load_questions(name: str) -> list[tuple[str, list[str]]]:
 
 def by_meaning(connection: psycopg.Connection, question: str) -> list[str]:
     matches = search(connection, question, LIMIT)
-    return [f"{match.section.policy}: {match.section.heading}" for match in matches]
+    return [match.section.title for match in matches]
 
 
 def by_words(connection: psycopg.Connection, question: str) -> list[str]:

@@ -14,7 +14,7 @@ TEST_DATABASE = "groceryassist_test_policies"
 
 
 def names(sections: list[Section]) -> list[str]:
-    return [f"{section.policy}: {section.heading}" for section in sections]
+    return [section.title for section in sections]
 
 
 def test_every_heading_becomes_one_section() -> None:
