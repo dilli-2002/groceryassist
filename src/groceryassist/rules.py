@@ -5,6 +5,9 @@ refund limit, so changing it here needs a migration too.
 """
 
 from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+STORE_TZ = ZoneInfo("Australia/Melbourne")
 
 AUTOMATIC_REFUND_LIMIT = Decimal(50)  # refunds of this much or more need a person
 

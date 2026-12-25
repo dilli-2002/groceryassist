@@ -81,6 +81,17 @@ made up more answers, so it is off: see
 [ADR 0004](docs/adr/0004-do-not-search-again-by-default.md). Scores can move by a
 question between runs.
 
+## Order and product lookups
+
+```bash
+uv run python -m groceryassist.store orders --customer 135
+uv run python -m groceryassist.store orders --customer 135 --order 5000
+uv run python -m groceryassist.store products "oat milk"
+```
+
+These use the read-only database user. Someone else's order looks the same as one
+that does not exist.
+
 ## Docs
 
 - [Development setup](docs/setup.md)

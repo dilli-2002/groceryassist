@@ -43,3 +43,7 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 - A customer could split one $80 problem into two $40 requests, and both would be
   automatic. Decide whether to add up refunds per order before building the refund
   tool.
+- Product search needs the right spelling, so "yogurt" does not find "yoghurt".
+  Matching similar letters is not safe: "beer" is closer to "beef" than "yogurt" is to
+  "yoghurt". Decide how the agent should try again before it says we do not sell
+  something.
