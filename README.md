@@ -24,6 +24,17 @@ more often in evening slots, over long distances and for big orders. A few
 broken rows are added on purpose to test the quality checks; `--bad-rows 0`
 turns them off.
 
+With the [database running](docs/setup.md#8-start-the-database), check the files
+and load them:
+
+```bash
+uv run python -m data_pipeline.load
+```
+
+Good rows go to the store tables. Bad rows go to `rejected_rows` with a reason,
+and a quality report is printed. Each run replaces the previous data. If more
+than 10% of any table is bad, nothing is loaded.
+
 ## Docs
 
 - [Development setup](docs/setup.md)
