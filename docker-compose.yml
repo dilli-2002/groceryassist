@@ -1,0 +1,25 @@
+# Local development only. Values come from .env.
+services:
+  db:
+    # Postgres 17 with pgvector, which policy search will need later.
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: groceryassist
+      POSTGRES_DB: groceryassist
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:?Set POSTGRES_READONLY_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432" # reachable from this computer only
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # These scripts run once, when the database is first created.
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # -h makes this wait for the real server, not the temporary setup one.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "groceryassist"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:

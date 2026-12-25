@@ -89,8 +89,21 @@ uv run pre-commit install
 cp .env.example .env
 ```
 
-Then change the password in `.env`. Git ignores that file.
+Then change both passwords in `.env`. Git ignores that file.
 
-**Check:** `uv run pytest` and `uv run pre-commit run --all-files` pass.
+**Check:** `uv run pytest -m "not integration"` and
+`uv run pre-commit run --all-files` pass.
 
 Linting, formatting and type checks now run before every commit.
+
+## 8. Start the database
+
+```bash
+docker compose up -d --wait
+```
+
+The first start creates the tables and a read-only user. Later changes to
+`.env` passwords or `db/init/` do not affect a database that already exists. To
+start again, run `docker compose down --volumes`, which **deletes all its data**.
+
+**Check:** `uv run pytest` passes, including the database tests.
