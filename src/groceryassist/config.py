@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import unquote
 
-from pydantic import Field, PostgresDsn
+from pydantic import Field, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,15 +25,27 @@ class Settings(BaseSettings):
     # For the agent's lookups. This user cannot change data.
     database_readonly_url: PostgresDsn = Field(repr=False)
 
+    # Tried in this order. A model without its API key is skipped.
+    llm_models: list[str] = [
+        "gemini/gemini-3.5-flash-lite",
+        "groq/openai/gpt-oss-120b",
+        "ollama_chat/llama3.2:3b",
+    ]
+    llm_timeout_seconds: float = Field(default=30, gt=0)
+    gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    ollama_url: str = "http://localhost:11434"
+
     @property
     def database_password(self) -> str:
         return password_in(self.database_url)
 
     @property
-    def passwords(self) -> list[str]:
+    def secrets(self) -> list[str]:
         """Everything the logs must hide."""
         found = [self.database_password, password_in(self.database_readonly_url)]
-        return [password for password in found if password]
+        found += [key.get_secret_value() for key in (self.gemini_api_key, self.groq_api_key) if key]
+        return [secret for secret in found if secret]
 
 
 def password_in(url: PostgresDsn) -> str:

@@ -20,3 +20,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - One command for the whole pipeline
 - Structured logs with passwords hidden
 - VS Code debug settings
+- One function to ask Gemini, Groq or a local model, with automatic backup

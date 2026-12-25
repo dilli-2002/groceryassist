@@ -47,5 +47,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    setup_logging(Settings().log_level, Settings().passwords)
+    setup_logging(Settings().log_level, Settings().secrets)
     main()
