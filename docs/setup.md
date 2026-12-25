@@ -16,11 +16,14 @@ Limit what Linux can use by creating `%USERPROFILE%\.wslconfig`:
 [wsl2]
 memory=8GB
 processors=8
+networkingMode=mirrored
 ```
 
-Apply it with `wsl --shutdown`.
+Mirrored networking lets Ubuntu use `localhost` to reach programs on Windows,
+such as Ollama. Apply it with `wsl --shutdown`, which also stops Docker.
 
-**Check (in Ubuntu):** `nproc` prints `8`.
+**Check (in Ubuntu):** `nproc` prints `8`, and `wslinfo --networking-mode` prints
+`mirrored`.
 
 ## 2. Docker Desktop
 
@@ -67,7 +70,11 @@ ollama pull llama3.2:3b
 **Check:** after `ollama run llama3.2:3b "Say hello"`, `ollama ps` shows the
 model on the GPU.
 
-Known limitation: Ubuntu cannot reach Ollama yet with the default settings.
+**Check (in Ubuntu):** `curl http://localhost:11434/api/version` prints a version.
+
+The first question takes 10 seconds or more, because the model has to load. Later
+ones are fast until it has been idle for 5 minutes. Do not set `OLLAMA_HOST` to
+`0.0.0.0`: Ollama has no password, so anyone on the same Wi-Fi could use it.
 
 ## 6. Get the code
 
