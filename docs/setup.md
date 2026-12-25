@@ -151,3 +151,13 @@ the laptop was off at 6am, it runs once when Airflow next starts. **Each run
 rebuilds the whole fake store as of that date**, so individual orders change.
 
 **Check:** `scripts/airflow.sh dags list-import-errors` prints `No data found`.
+
+## 10. Debug in VS Code
+
+Open the project from Ubuntu with `code .` and install the recommended
+extensions when asked. Click left of a line number to add a breakpoint, open
+**Run and Debug**, choose **Whole pipeline** and press F5. The program pauses at
+that line, so you can look at every variable.
+
+**Check:** a breakpoint inside `check_rows` in `data_pipeline/quality.py` pauses
+the program.

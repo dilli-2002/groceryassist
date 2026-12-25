@@ -6,6 +6,7 @@ The files are a full copy of the store, so each run replaces the last one.
 """
 
 import argparse
+import logging
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,6 +17,9 @@ from psycopg.types.json import Jsonb
 
 from data_pipeline.quality import TABLES, TableResult, check_folder
 from groceryassist.config import Settings
+from groceryassist.logs import log_step, setup_logging
+
+logger = logging.getLogger("data_pipeline.load")
 
 Results = dict[str, TableResult]
 
@@ -88,22 +92,26 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
 
-    try:
-        results = check_folder(args.folder)
-    except FileNotFoundError as error:
-        raise SystemExit(
-            f"{error.filename} is missing. Run: uv run python -m data_pipeline.generate"
-        ) from None
-    print(report(results))
+    with log_step(logger, "check_and_load") as details:
+        try:
+            results = check_folder(args.folder)
+        except FileNotFoundError as error:
+            raise SystemExit(
+                f"{error.filename} is missing. Run: uv run python -m data_pipeline.generate"
+            ) from None
+        details["rows_read"] = sum(result.read for result in results.values())
+        details["rows_rejected"] = sum(len(result.rejected) for result in results.values())
+        print(report(results))
 
-    try:
-        check_is_safe(results, args.max_rejected)
-    except LoadStoppedError as error:
-        raise SystemExit(f"\nNothing was loaded: {error}.") from None
-    with psycopg.connect(str(Settings().database_url), connect_timeout=5) as connection:
-        load(connection, results)
+        try:
+            check_is_safe(results, args.max_rejected)
+        except LoadStoppedError as error:
+            raise SystemExit(f"\nNothing was loaded: {error}.") from None
+        with psycopg.connect(str(Settings().database_url), connect_timeout=5) as connection:
+            load(connection, results)
     print("\nGood rows are loaded. Rejected rows are in the rejected_rows table.")
 
 
 if __name__ == "__main__":
+    setup_logging(Settings().log_level, Settings().passwords)
     main()

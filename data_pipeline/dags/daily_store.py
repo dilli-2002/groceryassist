@@ -41,7 +41,7 @@ with DAG(
     )
     build_summaries = BashOperator(
         task_id="build_summaries",
-        bash_command="uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt",
+        bash_command="uv run python -m data_pipeline.summaries",
     )
 
     # A step runs only if the one before it succeeded.

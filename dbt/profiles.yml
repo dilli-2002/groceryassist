@@ -1,4 +1,4 @@
-# The password comes from .env, never from this file.
+# data_pipeline.summaries fills these in from .env. Never write a password here.
 groceryassist:
   target: local
   outputs:

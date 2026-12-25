@@ -17,3 +17,6 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Synthetic refunds, with a database rule that refunds of $50 or more need a person
 - dbt models for late-delivery rate and refund rate
 - Daily Airflow job that runs the whole pipeline, with retries
+- One command for the whole pipeline
+- Structured logs with passwords hidden
+- VS Code debug settings

@@ -7,6 +7,7 @@ The same seed and options always give the same files.
 
 import argparse
 import csv
+import logging
 import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, fields
@@ -15,6 +16,10 @@ from decimal import Decimal
 from pathlib import Path
 from random import Random
 from zoneinfo import ZoneInfo
+
+from groceryassist.logs import log_step, setup_logging
+
+logger = logging.getLogger("data_pipeline.generate")
 
 STORE_TZ = ZoneInfo("Australia/Melbourne")
 HISTORY_DAYS = 180
@@ -461,10 +466,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--out", type=Path, default=Path("data/raw"))
     args = parser.parse_args(argv)
 
-    data = generate(args.seed, args.customers, args.orders, args.as_of)
-    tables = to_tables(data)
-    bad = add_bad_rows(tables, args.bad_rows)
-    write_csvs(tables, args.out)
+    with log_step(logger, "generate") as details:
+        data = generate(args.seed, args.customers, args.orders, args.as_of)
+        tables = to_tables(data)
+        bad = add_bad_rows(tables, args.bad_rows)
+        write_csvs(tables, args.out)
+        details.update(as_of=args.as_of, rows_written=sum(map(len, tables.values())))
 
     for table, rows in tables.items():
         print(f"{table:12} {len(rows):>7,} rows")
@@ -476,4 +483,5 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
+    setup_logging()
     main()
