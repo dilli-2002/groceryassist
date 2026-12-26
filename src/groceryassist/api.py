@@ -4,6 +4,8 @@ Run with: uv run uvicorn --factory groceryassist.api:create_app
 Then open http://localhost:8000/docs to try it.
 """
 
+import json
+import logging
 import math
 import secrets
 import threading
@@ -15,16 +17,21 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Annotated, Literal
+from pathlib import Path
+from queue import SimpleQueue
+from typing import Annotated, Any, Literal
 
 import jwt
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, status
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Path as PathValue
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from starlette.types import Scope
 
-from groceryassist.agent import Agent, open_agent
+from groceryassist.agent import Agent, OnProgress, open_agent
 from groceryassist.config import Settings, get_settings
 from groceryassist.guardrails import hide_personal_details
 from groceryassist.limits import Limiter
@@ -38,6 +45,12 @@ SIGN_IN_LASTS = timedelta(hours=1)
 # The free AI models allow about 100 requests a day, and one message needs three or more.
 MESSAGES_PER_HOUR = 30
 SIGN_INS_PER_15_MINUTES = 10
+
+PAGE = Path("web/dist")
+BUSY = "The assistant is busy. Try again in a minute."
+UNAVAILABLE = "The store is not available. Try again soon."
+
+logger = logging.getLogger("groceryassist.api")
 
 
 @dataclass(frozen=True)
@@ -165,6 +178,7 @@ class DecidedRefund(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"  # noqa: S105 - a fixed word, not a password
+    role: Literal["customer", "staff"]
 
 
 OpenAgent = Callable[[Settings, int], AbstractContextManager[Agent]]
@@ -179,11 +193,35 @@ def stop_if_too_many(limiter: Limiter, person: str) -> None:
         )
 
 
+def event(name: str, data: dict[str, Any]) -> str:
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n"
+
+
+class ChatPage(StaticFiles):
+    """The built page. The browser may only run our own files and only talk to this API."""
+
+    HEADERS = {
+        "Content-Security-Policy": (
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+            "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; "
+            "frame-ancestors 'none'"
+        ),
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    }
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers.update(self.HEADERS)
+        return response
+
+
 def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_agent) -> FastAPI:
     """Tests pass their own settings and agent here."""
     if settings is None:
         settings = get_settings()
         setup_logging(settings.log_level, settings.secrets)
+        logging.getLogger("LiteLLM").setLevel(logging.WARNING)  # our own log says the same
     sign_in = SignIn(settings)
     conversations = Conversations()
     messages = Limiter(MESSAGES_PER_HOUR, 60 * 60)
@@ -220,11 +258,11 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
 
     @app.exception_handler(psycopg.OperationalError)
     def database_is_down(_: Request, __: Exception) -> JSONResponse:
-        return JSONResponse({"detail": "The store is not available. Try again soon."}, 503)
+        return JSONResponse({"detail": UNAVAILABLE}, 503)
 
     @app.exception_handler(NoModelAvailableError)
     def no_model(_: Request, __: Exception) -> JSONResponse:
-        return JSONResponse({"detail": "The assistant is busy. Try again in a minute."}, 503)
+        return JSONResponse({"detail": BUSY}, 503)
 
     # These are ordinary functions, not async ones, because they wait for the database and
     # the AI. FastAPI runs them in threads, so one slow chat does not hold up the others.
@@ -246,11 +284,18 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         token = sign_in.token(form.username, form.password)
         if token is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong name or password.")
-        return Token(access_token=token)
+        return Token(access_token=token, role="staff" if form.username == STAFF else "customer")
 
-    @app.post("/v1/chat")
-    def chat(body: ChatRequest, customer_id: Annotated[int, Depends(customer)]) -> ChatReply:
-        """Send a message. Pass the conversation_id back to continue the same chat."""
+    @dataclass(frozen=True)
+    class Turn:
+        """One message that we have agreed to answer."""
+
+        message: str
+        customer_id: int
+        conversation_id: str
+        history: list[Message]
+
+    def start_turn(body: ChatRequest, customer_id: Annotated[int, Depends(customer)]) -> Turn:
         stop_if_too_many(messages, str(customer_id))
         conversation_id = body.conversation_id or str(uuid.uuid4())
         history: list[Message] = []
@@ -259,18 +304,21 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             if found is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Start a new conversation.")
             history = found
-        with open_agent(settings, customer_id) as agent:
-            answer = agent.reply(body.message, history=history)
+        return Turn(body.message, customer_id, conversation_id, history)
+
+    def finish_turn(turn: Turn, on_progress: OnProgress | None = None) -> ChatReply:
+        with open_agent(settings, turn.customer_id) as agent:
+            answer = agent.reply(turn.message, history=turn.history, on_progress=on_progress)
         conversations.add(
-            conversation_id,
-            customer_id,
+            turn.conversation_id,
+            turn.customer_id,
             [
-                {"role": "user", "content": hide_personal_details(body.message)},
+                {"role": "user", "content": hide_personal_details(turn.message)},
                 {"role": "assistant", "content": answer.text},
             ],
         )
         return ChatReply(
-            conversation_id=conversation_id,
+            conversation_id=turn.conversation_id,
             reply=answer.text,
             sources=list(answer.sources),
             refunds=[
@@ -279,6 +327,46 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
                 )
                 for one in answer.refunds
             ],
+        )
+
+    @app.post("/v1/chat")
+    def chat(turn: Annotated[Turn, Depends(start_turn)]) -> ChatReply:
+        """Send a message. Pass the conversation_id back to continue the same chat."""
+        return finish_turn(turn)
+
+    @app.post("/v1/chat/stream", response_class=StreamingResponse)
+    def chat_stream(turn: Annotated[Turn, Depends(start_turn)]) -> StreamingResponse:
+        """The same, but shows the reply while it is written.
+
+        Server-sent events: `tool` when the agent looks something up, `text` for the next
+        piece, `restart` to forget the pieces so far, then one `done` or `error`. Always
+        replace the pieces with the reply in `done`: it is the checked one.
+        """
+        events: SimpleQueue[str | None] = SimpleQueue()
+
+        def work() -> None:
+            try:
+                reply = finish_turn(
+                    turn, lambda one: events.put(event(one.kind, {"value": one.value}))
+                )
+                events.put(event("done", reply.model_dump(mode="json")))
+            except NoModelAvailableError:
+                events.put(event("error", {"detail": BUSY}))
+            except psycopg.OperationalError:
+                events.put(event("error", {"detail": UNAVAILABLE}))
+            except Exception:
+                logger.exception("chat failed")
+                events.put(event("error", {"detail": "Something went wrong. Try again."}))
+            finally:
+                events.put(None)
+
+        # In its own thread, so a refund is finished and remembered even if the customer
+        # closes the page halfway.
+        threading.Thread(target=work).start()
+        return StreamingResponse(
+            iter(events.get, None),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/v1/refunds/waiting", dependencies=[Depends(staff)])
@@ -293,7 +381,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
 
     @app.post("/v1/refunds/{refund_id}/decision", dependencies=[Depends(staff)])
     def decide_refund(
-        refund_id: Annotated[int, Path(ge=1, le=2_147_483_647)],
+        refund_id: Annotated[int, PathValue(ge=1, le=2_147_483_647)],
         body: RefundDecision,
         connection: Annotated[psycopg.Connection, Depends(staff_database)],
     ) -> DecidedRefund:
@@ -306,4 +394,6 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             refund_id=refund_id, status="paid" if body.decision == "approve" else "declined"
         )
 
+    if PAGE.is_dir():  # after "npm run build", see docs/setup.md
+        app.mount("/", ChatPage(directory=PAGE, html=True))
     return app

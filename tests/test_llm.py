@@ -52,6 +52,19 @@ class FakeOllama(BaseHTTPRequestHandler):
             "eval_count": 3,
         }
         body = json.dumps(reply if status == 200 else {"error": f"{model} secret-key-1"}).encode()
+        if request.get("stream") and status == 200:
+            pieces = [{**reply, "done": False}] if model == "tools" else []
+            pieces += [
+                {"model": model, "done": False, "message": {"role": "assistant", "content": part}}
+                for part in (["Hel", "lo!"] if content.strip() and model != "tools" else [])
+            ]
+            nothing = {"role": "assistant", "content": ""}
+            ending = (
+                b"not json"
+                if model == "halfway"
+                else json.dumps({**reply, "message": nothing, "done_reason": "stop"}).encode()
+            )
+            body = b"".join(json.dumps(one).encode() + b"\n" for one in pieces) + ending + b"\n"
         try:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -198,3 +211,28 @@ def test_command_line(
         with pytest.raises(SystemExit) as stopped:
             run(model)
         assert stopped.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("first", "expected"),
+    [
+        ("good", ["Hel", "lo!"]),
+        ("busy", [None, "Hel", "lo!"]),
+        ("empty", [None, "Hel", "lo!"]),
+        ("halfway", ["Hel", "lo!", None, "Hel", "lo!"]),  # its pieces must be forgotten
+    ],
+)
+def test_text_arrives_in_pieces(settings: Settings, first: str, expected: list[str | None]) -> None:
+    pieces: list[str | None] = []
+    answer = ask(QUESTION, using(settings, first, "good"), on_text=pieces.append)
+    assert pieces == expected
+    assert (answer.text, answer.input_tokens, answer.output_tokens) == ("Hello!", 12, 3)
+
+
+def test_streamed_tool_calls(settings: Settings) -> None:
+    tool = {"type": "function", "function": {"name": "find_order", "parameters": {}}}
+    pieces: list[str | None] = []
+    answer = ask(QUESTION, using(settings, "tools"), tools=[tool], on_text=pieces.append)
+    [call] = answer.tool_calls
+    assert (call.name, json.loads(call.arguments)) == ("find_order", {"number": 7})
+    assert pieces == []

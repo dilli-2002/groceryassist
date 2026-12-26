@@ -1,0 +1,320 @@
+/* The yellow ticket is the store's shelf label. It marks our name, and anything that waits
+   for a person. Refunds look like a till receipt. */
+:root {
+  color-scheme: light dark;
+  --shelf: light-dark(#eef3ef, #0f1612);
+  --paper: light-dark(#ffffff, #18211c);
+  --ink: light-dark(#16241d, #e4ece7);
+  --soft: light-dark(#52645a, #9db0a5);
+  --leaf: light-dark(#12613c, #7ed3a3);
+  --on-leaf: light-dark(#ffffff, #0c1a12);
+  --mine: light-dark(#d5e8da, #22392c);
+  --tomato: light-dark(#a92c16, #ff9c86);
+  --ticket: #ffdf4d;
+  --on-ticket: #16241d;
+  font: 1rem/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--shelf);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+#root {
+  height: 100dvh;
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+header,
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+header {
+  padding: 1rem 0;
+}
+
+h1,
+h2,
+h3,
+.ticket {
+  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: 1.125rem;
+}
+
+h2 {
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+h3 {
+  font-size: 1.125rem;
+}
+
+.ticket {
+  display: inline-block;
+  padding: 0.25em 0.6em;
+  border-radius: 0.25rem;
+  background: var(--ticket);
+  color: var(--on-ticket);
+  font-weight: 700;
+}
+
+footer,
+.hint,
+.facts,
+.sources,
+.who {
+  color: var(--soft);
+  font-size: 0.875rem;
+}
+
+footer {
+  padding: 0.75rem 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  border-radius: 0.5rem;
+  border: 1px solid var(--soft);
+  padding: 0.6rem 1rem;
+}
+
+button {
+  min-height: 2.75rem;
+  border-color: var(--leaf);
+  background: var(--leaf);
+  color: var(--on-leaf);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.quiet {
+  background: transparent;
+  color: var(--leaf);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+input,
+textarea {
+  width: 100%;
+  background: var(--paper);
+}
+
+:focus-visible {
+  outline: 3px solid var(--leaf);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline-offset: -2px;
+}
+
+.problem {
+  color: var(--tomato);
+}
+
+.problem:empty,
+output:empty {
+  display: none;
+}
+
+.sign-in {
+  max-width: 24rem;
+  margin: 8vh auto 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.sign-in label {
+  display: grid;
+  gap: 0.25rem;
+  font-weight: 600;
+}
+
+.sign-in input {
+  font-weight: 400;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+main {
+  overflow-y: auto;
+}
+
+.chat {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+}
+
+.lines {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 0.5rem 0;
+}
+
+.welcome {
+  margin: auto 0;
+  display: grid;
+  gap: 1.25rem;
+}
+
+.welcome ul,
+.staff ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+
+.welcome button {
+  text-align: left;
+}
+
+.lines article {
+  max-width: 85%;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.lines article > p:not(.sources) {
+  padding: 0.7rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--paper);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lines .customer {
+  align-self: flex-end;
+  justify-items: end;
+}
+
+.lines .customer > p:not(.sources) {
+  background: var(--mine);
+}
+
+.writing .step {
+  color: var(--soft);
+  animation: waiting 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes waiting {
+  to {
+    opacity: 0.45;
+  }
+}
+
+.receipt {
+  width: min(18rem, 100%);
+  margin: 0.5rem 0 0.25rem;
+  padding: 1rem 1rem 1.4rem;
+  background: var(--paper);
+  font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
+  font-size: 0.875rem;
+  display: grid;
+  gap: 0.4rem;
+  /* The torn edge at the bottom. */
+  mask: linear-gradient(#000 0 0) top / 100% calc(100% - 0.4rem) no-repeat,
+    conic-gradient(from -45deg at bottom, #000 90deg, #0000 0) bottom / 0.8rem 0.4rem
+      repeat-x;
+}
+
+.receipt div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.receipt .total {
+  font-size: 1.125rem;
+  font-weight: 700;
+  border-block: 1px dashed var(--soft);
+  padding-block: 0.4rem;
+}
+
+.receipt .approved {
+  color: var(--leaf);
+  font-weight: 700;
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.composer textarea {
+  resize: none;
+  field-sizing: content;
+  max-height: 9rem;
+}
+
+.staff {
+  display: grid;
+  gap: 1rem;
+  padding: 0.5rem 0;
+}
+
+.staff ul {
+  justify-items: stretch;
+  gap: 1rem;
+}
+
+.waiting {
+  padding: 1rem;
+  border-radius: 0.75rem;
+  background: var(--paper);
+  display: grid;
+  gap: 0.75rem;
+}
+
+blockquote {
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--mine);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .writing .step {
+    animation: none;
+  }
+}

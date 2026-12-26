@@ -38,3 +38,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Test coverage, and a test of a whole refund from sign-in to staff approval
 - Refunds accept everyday product names, such as "salmon"
 - A Docker image, so one command starts the API and the database
+- A chat page with replies that appear while they are written, and a page for staff

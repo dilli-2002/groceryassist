@@ -14,9 +14,9 @@ import pytest
 from evals import agent as agent_eval
 from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
 from groceryassist import agent as agent_module
-from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply
+from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply, Progress
 from groceryassist.guardrails import REPLIES
-from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall
+from groceryassist.llm import Answer, Message, NoModelAvailableError, OnText, ToolCall
 from groceryassist.policy_answers import NO_POLICY, PolicyAnswer
 from groceryassist.policy_search import Section
 from groceryassist.refunds import Claim, Decision
@@ -57,10 +57,15 @@ class Script:
         self.tools: list[Any] = []
         patch.setattr(agent_module, "ask", self.ask)
 
-    def ask(self, messages: list[Message], _: object, tools: Any) -> Answer:
+    def ask(
+        self, messages: list[Message], _: object, tools: Any, on_text: OnText | None = None
+    ) -> Answer:
         turn = self.turns[min(len(self.sent), len(self.turns) - 1)]
         self.sent.append(list(messages))
         self.tools.append(tools)
+        if on_text:
+            for piece in (str(turn) if isinstance(turn, str) else "Let me look.").split(" "):
+                on_text(piece)
         if isinstance(turn, str) or not tools:
             return Answer(str(turn), "fake", 1, 1, 0.1)
         calls = tuple(
@@ -446,3 +451,43 @@ def test_agent_carries_on_when_the_policies_cannot_be_searched(
     reply = Agent(store, FixedRefunds(store), CUSTOMER, no_model).reply("late?", NOW)
     assert (reply.text, reply.sources) == ("Try again soon.", ())
     assert script.results() == ["The policies cannot be searched right now."]
+
+
+def test_shows_its_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    turns: Any = [("my_orders", {}), ("made_up", {})], "It is late."
+    Script(monkeypatch, *turns)
+    seen: list[Progress] = []
+    reply = make_agent(CUSTOMER).reply("where is it?", NOW, on_progress=seen.append)
+    assert seen == [
+        *(Progress("text", word) for word in ("Let", "me", "look.")),
+        Progress("restart"),  # that was not the answer
+        Progress("tool", "my_orders"),
+        *(Progress("text", word) for word in ("It", "is", "late.")),
+    ]
+    Script(monkeypatch, *turns)
+    assert reply == make_agent(CUSTOMER).reply("where is it?", NOW)
+
+
+@pytest.mark.parametrize(
+    ("said", "kept"),
+    [
+        ("You get $6.40 back.", True),
+        ("You get $6.40.", True),
+        ("You get £5 back.", False),
+        ("Your refund is approved!", False),
+        ("You get $16.40 back.", False),
+        ("You get $6.401 back.", False),
+    ],
+)
+def test_saved_refund_always_has_the_right_amount(
+    monkeypatch: pytest.MonkeyPatch, said: str, kept: bool
+) -> None:
+    Script(monkeypatch, [("request_refund", refund(1002, eggs=1))], said)
+    reply = reply_to("refund the eggs")
+    assert (reply.text == said) is kept
+    assert "$6.40" in reply.text
+
+
+def test_whole_dollars_may_be_short() -> None:
+    assert agent_module.names_amount("You get $13 back", Decimal("13.00"))
+    assert not agent_module.names_amount("You get $13.50 back", Decimal("13.00"))
