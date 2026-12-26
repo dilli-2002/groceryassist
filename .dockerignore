@@ -1,0 +1,9 @@
+# Leave out everything, then allow only what the image needs. So a new secret or a data
+# file cannot end up inside by accident.
+*
+!pyproject.toml
+!uv.lock
+!src
+!db/migrations
+!policies
+**/__pycache__

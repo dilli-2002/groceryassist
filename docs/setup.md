@@ -257,3 +257,27 @@ The first policy search takes several seconds, because it loads a small AI model
 
 **Check:** the app lists five tools, and "what did I order last?" shows the customer's
 orders.
+
+## 15. Run the API in Docker
+
+Stop the API from step 13 first, because both use port 8000. `.env` needs the same values.
+
+```bash
+docker compose --profile app up -d --build --wait
+```
+
+The first build downloads about 1 GB and takes several minutes. Later ones take seconds. It
+creates missing tables and indexes the policies, but adds no store data. If your database
+is empty, fill it with `uv run python -m data_pipeline.run`.
+
+To see the logs, or to stop only the API:
+
+```bash
+docker compose --profile app logs api
+docker compose stop api
+```
+
+Without `--profile app`, `docker compose` starts only the database, as before. Inside Docker,
+all your sign-ins can seem to come from one address, so they share one limit.
+
+**Check:** <http://localhost:8000/v1/health> shows `{"status":"ok"}`.

@@ -37,3 +37,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - A second Groq model as a backup, with its own free daily limit
 - Test coverage, and a test of a whole refund from sign-in to staff approval
 - Refunds accept everyday product names, such as "salmon"
+- A Docker image, so one command starts the API and the database

@@ -49,3 +49,23 @@ jobs:
       - run: docker compose up -d --wait
       # No AI keys. The tests use made-up model replies.
       - run: uv run pytest --cov
+
+  image:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make passwords for this run
+        run: |
+          for name in SIGN_IN_SECRET TEST_CUSTOMER_PASSWORD STAFF_PASSWORD; do
+            sed -i "s/^$name=.*/$name=$(openssl rand -hex 32)/" .env.example
+          done
+          mv .env.example .env
+      # Waits until the API answers, so this fails if the image builds but does not work.
+      - run: docker compose --profile app up -d --build --wait
+      - run: curl --fail --silent --show-error http://127.0.0.1:8000/v1/health
+      - if: failure()
+        run: docker compose --profile app logs
