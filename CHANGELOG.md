@@ -10,6 +10,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Development setup guide
 - Python package with settings checked at startup
 - Linting, formatting and type checks before every commit
+- All checks and tests run on GitHub for every pull request
 - Synthetic data generator with repeatable output
 - Postgres in Docker with the store tables and a read-only user
 - Versioned database changes with Alembic
