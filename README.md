@@ -5,7 +5,8 @@ An AI customer support agent for a **fictional** online grocery store.
 **Status:** [the agent](#the-agent) answers questions about policies, orders and
 products, and requests [refunds](#refunds), from the command line or a
 [web API](#the-web-api). Other AI apps can use its lookups through an
-[MCP server](#the-mcp-server). It also has a [chat page](#the-chat-page).
+[MCP server](#the-mcp-server). It also has a [chat page](#the-chat-page)
+and [monitoring](#monitoring).
 
 ## Features, built and planned
 
@@ -152,9 +153,10 @@ Final scores on 8 refund messages that played no part in writing the instruction
 
 - The main model twice passed on the customer's word, such as "salmon", instead of the
   full product name. Our code then made no refund, and the model asked again.
-- We fixed that afterwards, so these scores are from before the fix. On 6 practice questions
-  about names, `qwen3.8-27b` now gets every one right. The local model still gets 1 of 6,
-  because it often leaves the items out. New final questions are written, but not run yet.
+- We fixed that afterwards, so these scores are from before the fix. On 8 new final questions
+  about names, the main model made the right refund every time, for about $1.25 per 1,000
+  questions if we paid. The local model still gets 1 of 6 practice questions right, because
+  it often leaves the items out.
 - `qwen3.8-27b` once asked for the order number instead of looking it up.
 - Weaker models sometimes said a refund was approved when they had only checked it. If
   nothing was saved, our code now adds "No new refund has been made." to the reply.
@@ -330,6 +332,24 @@ Guardrails: Did not refuse a normal message       18/18    18/18  same
   more requests than one free day allows, so choose some with `--only Refunds`.
 - It asks practice questions. `--final` asks the ones we only use for reported scores.
 - The sets are small, so a change of one answer may be chance.
+- It also prints the model calls, tokens, time and cost for each question. For the local
+  model, that is what the same tokens would cost on our main model.
+- [GitHub runs it](.github/workflows/ai-scores.yml) on every pull request that can change an
+  answer, and fails if a score drops by more than one. The tricks and the policy search may
+  not drop at all. It uses the local model, so it needs no key.
+
+## Monitoring
+
+With [Langfuse](https://langfuse.com) keys in `.env`, you can follow every reply step by
+step: each AI model and tool it used, how long that took, the tokens, the errors and the
+cost. Replies from one chat are grouped. [Turn it on](docs/setup.md#17-turn-on-monitoring).
+
+- **Private:** it never sends what people wrote, the replies, customer numbers or error
+  texts. A test looks through everything that leaves the app.
+- **Optional:** without keys nothing is sent. If Langfuse is down, the chat still works.
+- **Cost if paid:** we only use free limits, so the cost is what the same tokens would cost
+  at the [list prices](src/groceryassist/prices.py).
+- **Tested for real:** GitHub starts a Langfuse of its own, sends a reply and reads it back.
 
 ## Docs
 

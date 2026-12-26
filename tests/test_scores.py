@@ -167,3 +167,37 @@ def test_stops_when_the_model_stops(
     assert "One: Good" in capsys.readouterr().out
     saved = json.loads(path.read_text())
     assert saved == {"ollama_chat/fake, practice questions": {"One: Good": "3/4"}}
+
+
+def test_cost_line_shows_averages() -> None:
+    answers = [
+        Answer("", "ollama_chat/x", 1500, 500, 2.0),
+        Answer("", "ollama_chat/x", 500, 0, 1.0),
+    ]
+    line = scores.cost_line("Agent", 2, answers).split()
+    # 2,000 x $0.33 and 500 x $0.71 for a million, for 2 questions, times 1,000
+    assert line == ["Agent", "1.0", "1250", "1.5", "$0.51"]
+
+
+def test_cost_line_says_when_a_price_is_unknown() -> None:
+    assert scores.cost_line("Agent", 1, [Answer("", "new/model", 1, 1, 1)]).endswith("unknown")
+
+
+@pytest.mark.parametrize(
+    ("label", "now", "before", "worse"),
+    [
+        ("Agent: Right answer", Score(9, 10), Score(10, 10), False),  # may be luck
+        ("Agent: Right answer", Score(8, 10), Score(10, 10), True),
+        ("Agent: Right answer", Score(10, 10), Score(8, 10), False),
+        ("Tricks: Was not tricked", Score(8, 8), Score(8, 8), False),
+        ("Tricks: Was not tricked", Score(7, 8), Score(8, 8), True),
+        ("Policy search: Right section", Score(21, 24), Score(22, 24), True),
+        ("Agent: Right answer", Score(10, 11), Score(10, 10), True),  # not a fair comparison
+        ("Agent: Right answer", Score(10, 10), None, True),
+    ],
+)
+def test_check_fails_when_scores_get_worse(
+    label: str, now: Score, before: Score | None, worse: bool
+) -> None:
+    saved = {label: before} if before else {}
+    assert bool(scores.got_worse({label: now}, saved)) is worse

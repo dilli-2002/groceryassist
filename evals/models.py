@@ -30,6 +30,7 @@ class Result:
     scores: dict[str, Score]
     mistakes: list[str] = field(default_factory=list)
     models: set[str] = field(default_factory=set)
+    questions: int = 0
 
 
 def add_model_options(parser: argparse.ArgumentParser) -> None:

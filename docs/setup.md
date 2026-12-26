@@ -306,3 +306,24 @@ npm test
 If you run the API without Docker, `npm run build` makes it serve the page as well.
 
 **Check:** `npm test` passes.
+
+## 17. Turn on monitoring
+
+Optional. The easy way is Langfuse Cloud, which has a free plan that needs no card:
+
+1. Sign up at <https://cloud.langfuse.com> and create a project.
+2. Create API keys in the project's settings and put them in `.env`:
+
+   ```ini
+   LANGFUSE_PUBLIC_KEY=pk-lf-...
+   LANGFUSE_SECRET_KEY=sk-lf-...
+   LANGFUSE_URL=https://cloud.langfuse.com
+   ```
+
+   Use the address that the page shows with your keys, because it depends on the region.
+3. Start the API again and send a message in the chat.
+
+You can also [run Langfuse yourself](https://langfuse.com/self-hosting/deployment/docker-compose),
+but it asks for 16 GB of memory, so do not start it next to everything else on a laptop.
+
+**Check:** Langfuse shows a trace called `reply`, with the models and tools inside it.

@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     ollama_url: str = "http://localhost:11434"
 
+    # Monitoring is off without both keys.
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_url: str = "https://cloud.langfuse.com"
+
     # Only the web API needs these.
     sign_in_secret: SecretStr | None = Field(default=None, min_length=32)
     test_customer_password: SecretStr | None = Field(default=None, min_length=8)
@@ -71,6 +76,7 @@ class Settings(BaseSettings):
         others = (
             self.gemini_api_key,
             self.groq_api_key,
+            self.langfuse_secret_key,
             self.sign_in_secret,
             self.test_customer_password,
             self.staff_password,

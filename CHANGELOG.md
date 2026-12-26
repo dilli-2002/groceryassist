@@ -39,3 +39,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Refunds accept everyday product names, such as "salmon"
 - A Docker image, so one command starts the API and the database
 - A chat page with replies that appear while they are written, and a page for staff
+- Monitoring with Langfuse, which never sends what people wrote
+- The cost of a reply in the AI scores, and a check on GitHub that they did not get worse

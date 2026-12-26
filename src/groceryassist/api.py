@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from starlette.types import Scope
 
+from groceryassist import monitoring
 from groceryassist.agent import Agent, OnProgress, open_agent
 from groceryassist.config import Settings, get_settings
 from groceryassist.guardrails import hide_personal_details
@@ -222,6 +223,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         settings = get_settings()
         setup_logging(settings.log_level, settings.secrets)
         logging.getLogger("LiteLLM").setLevel(logging.WARNING)  # our own log says the same
+        monitoring.start(settings)  # it sends what is left by itself when the app stops
     sign_in = SignIn(settings)
     conversations = Conversations()
     messages = Limiter(MESSAGES_PER_HOUR, 60 * 60)
@@ -307,7 +309,10 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         return Turn(body.message, customer_id, conversation_id, history)
 
     def finish_turn(turn: Turn, on_progress: OnProgress | None = None) -> ChatReply:
-        with open_agent(settings, turn.customer_id) as agent:
+        with (
+            monitoring.conversation(turn.conversation_id),
+            open_agent(settings, turn.customer_id) as agent,
+        ):
             answer = agent.reply(turn.message, history=turn.history, on_progress=on_progress)
         conversations.add(
             turn.conversation_id,

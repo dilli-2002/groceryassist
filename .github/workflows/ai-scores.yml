@@ -1,0 +1,69 @@
+# Asks a real AI model the practice questions, and fails if the scores got worse.
+# It uses the free local model, so it needs no key and no daily limit.
+name: AI scores
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: # only what can change an answer
+      - src/groceryassist/**
+      - evals/**
+      - policies/**
+      - uv.lock
+      - .github/workflows/ai-scores.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+  LLM_TIMEOUT_SECONDS: "300" # there is no graphics card here, so replies are slow
+
+jobs:
+  scores:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false # show every score, also when one is worse
+      matrix:
+        include: # split up, so they run at the same time
+          - { name: Policies, tests: '"Policy search" "Policy answers"' }
+          - { name: Messy messages, tests: '"Messy messages"' }
+          - { name: Agent, tests: '"Agent"' }
+          - { name: Refunds, tests: '"Refunds"' }
+          - { name: Names and tricks, tests: '"Product names" "Tricks"' }
+          - { name: Guardrails, tests: '"Guardrails"' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: embedding-model-${{ hashFiles('src/groceryassist/policy_search.py') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ollama
+          key: ollama-llama3.2-3b
+      - name: Start the AI model
+        run: |
+          mkdir -p ~/ollama
+          docker run -d --name ollama --user "$(id -u)" -e HOME=/ollama -v ~/ollama:/ollama \
+            -p 127.0.0.1:11434:11434 \
+            ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+          timeout 60 sh -c 'until docker exec ollama ollama list; do sleep 1; done'
+          docker exec ollama ollama pull llama3.2:3b
+      - name: Fill the database
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait
+          uv run python -m data_pipeline.run
+          uv run python -m groceryassist.policy_search --index
+      - name: Measure
+        run: uv run python -m evals.scores --fail-if-worse --mistakes --only ${{ matrix.tests }}
