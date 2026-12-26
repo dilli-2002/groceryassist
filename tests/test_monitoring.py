@@ -16,7 +16,7 @@ from groceryassist import agent as agent_module
 from groceryassist import llm, monitoring
 from groceryassist.agent import Agent, AgentReply
 from groceryassist.config import Settings
-from groceryassist.llm import Answer, NoModelAvailableError, ToolCall
+from groceryassist.llm import Answer, NoModelAvailableError, ToolCall, count_answers
 from groceryassist.policy_answers import PolicyAnswer
 
 URL = "postgresql://user:not-a-real-password@localhost:5432/test"
@@ -168,3 +168,15 @@ def test_works_when_langfuse_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_secret_key_is_hidden_from_logs() -> None:
     assert "secret-langfuse-key" in make_settings().secrets
+
+
+def test_counts_every_answer_and_logs_the_cost(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    pretend_models(monkeypatch)
+    with caplog.at_level("INFO"), count_answers() as answers:
+        ask_for_refund(make_settings())
+    assert [one.model for one in answers] == [SECOND] * 3  # failed calls gave no answer
+    (record,) = [one for one in caplog.records if one.message == "replied"]
+    details = record.__dict__["details"]
+    assert (details["model_calls"], details["cost_if_paid"]) == (3, 0.0036)

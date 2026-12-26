@@ -25,19 +25,19 @@ env:
 
 jobs:
   scores:
-    name: ${{ matrix.tests }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false # show every score, also when one is worse
       matrix:
-        tests:
-          - '"Policy search" "Policy answers"'
-          - '"Messy messages"'
-          - '"Agent"'
-          - '"Refunds"'
-          - '"Product names" "Tricks"'
-          - '"Guardrails"'
+        include: # split up, so they run at the same time
+          - { name: Policies, tests: '"Policy search" "Policy answers"' }
+          - { name: Messy messages, tests: '"Messy messages"' }
+          - { name: Agent, tests: '"Agent"' }
+          - { name: Refunds, tests: '"Refunds"' }
+          - { name: Names and tricks, tests: '"Product names" "Tricks"' }
+          - { name: Guardrails, tests: '"Guardrails"' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
