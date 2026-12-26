@@ -257,6 +257,8 @@ uv run pytest --cov
 - [One test](tests/test_whole_refund.py) follows a $50 refund the whole way: the customer
   signs in and asks, staff decide, and the customer hears the result. It uses the real API,
   agent, rules and database. Only the AI model's replies are made up.
+- [GitHub runs all of this](.github/workflows/checks.yml) on every pull request, with the
+  style and type checks, in a fresh copy of the project and an empty database.
 - They need the database, but no AI keys. How well the AI answers is measured below.
 
 ## Score every AI test
