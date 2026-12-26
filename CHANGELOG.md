@@ -4,6 +4,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-27
+
+The first version. It runs on one computer, with free AI models and made-up data.
+
 ### Added
 
 - README, license, design doc and first architecture decision record
@@ -42,3 +46,6 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Monitoring with Langfuse, which never sends what people wrote
 - The cost of a reply in the AI scores, and a check on GitHub that they did not get worse
 - Faster first replies, a time limit for a whole reply, and rest for models that just failed
+
+[Unreleased]: https://github.com/dilli-2002/groceryassist/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/dilli-2002/groceryassist/releases/tag/v0.1.0

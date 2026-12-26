@@ -31,3 +31,9 @@ One entry per session, in my own words.
 - TODO(human): Why do we keep final questions that we never use while improving the agent?
 - TODO(human): If someone tricks the AI, what still protects other customers and the money?
 - TODO(human): Why does 99% test coverage not prove that the code is right?
+
+## 2026-12-27: Phase 5, the first release
+
+- TODO(human): Why is the text that appears while the AI writes only a preview?
+- TODO(human): How does GitHub notice that a change made the AI's answers worse?
+- TODO(human): Why must monitoring never store what a customer wrote?
