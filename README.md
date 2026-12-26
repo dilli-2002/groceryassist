@@ -159,6 +159,18 @@ Final scores on 8 refund messages that played no part in writing the instruction
 - Weaker models sometimes said a refund was approved when they had only checked it. If
   nothing was saved, our code now adds "No refund has been made." to the reply.
 
+## Start everything with Docker
+
+After [the first setup](docs/setup.md#15-run-the-api-in-docker), one command starts the
+database, prepares it and starts the API:
+
+```bash
+docker compose --profile app up -d --build --wait
+```
+
+Then open <http://localhost:8000/docs>. The container cannot change its own files, runs as a
+limited user and never gets the database owner's password. The image holds no secrets.
+
 ## The web API
 
 ```bash

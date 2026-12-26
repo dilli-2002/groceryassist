@@ -1,4 +1,19 @@
 # Local development only. Values come from .env.
+x-settings: &settings
+  ENVIRONMENT: ${ENVIRONMENT:-local}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  # Here the database is called db, not localhost.
+  DATABASE_READONLY_URL: postgresql://groceryassist_readonly:${POSTGRES_READONLY_PASSWORD}@db:5432/groceryassist
+  DATABASE_REFUNDS_URL: postgresql://groceryassist_refunds:${POSTGRES_REFUNDS_PASSWORD}@db:5432/groceryassist
+  DATABASE_STAFF_URL: postgresql://groceryassist_staff:${POSTGRES_STAFF_PASSWORD}@db:5432/groceryassist
+  OLLAMA_URL: http://host.docker.internal:11434
+
+x-locked-down: &locked-down
+  read_only: true # nothing in the container can be changed
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
 services:
   db:
     # Postgres 17 with pgvector, which policy search will need later.
@@ -22,6 +37,52 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # The two below only start with: docker compose --profile app up -d --build --wait
+  setup:
+    # Creates missing tables and makes the policies searchable, then stops.
+    build: .
+    image: groceryassist
+    profiles: [app]
+    command: sh -c "alembic upgrade head && python -m groceryassist.policy_search --index"
+    environment:
+      <<: *settings
+      DATABASE_URL: postgresql://groceryassist:${POSTGRES_PASSWORD}@db:5432/groceryassist
+    depends_on:
+      db:
+        condition: service_healthy
+    <<: *locked-down
+
+  api:
+    image: groceryassist
+    profiles: [app]
+    environment:
+      <<: *settings
+      # The API never gets the owner's password, so it cannot use it by mistake.
+      DATABASE_URL: postgresql://not-given-to-the-api@db:5432/groceryassist
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      SIGN_IN_SECRET: ${SIGN_IN_SECRET:-}
+      TEST_CUSTOMER_PASSWORD: ${TEST_CUSTOMER_PASSWORD:-}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:-}
+    ports:
+      - "127.0.0.1:8000:8000" # reachable from this computer only
+    extra_hosts:
+      - host.docker.internal:host-gateway # so it can reach Ollama on this computer
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request as r; r.urlopen("http://127.0.0.1:8000/v1/health", timeout=5)
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+    <<: *locked-down
 
 volumes:
   db-data:
