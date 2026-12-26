@@ -41,3 +41,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - A chat page with replies that appear while they are written, and a page for staff
 - Monitoring with Langfuse, which never sends what people wrote
 - The cost of a reply in the AI scores, and a check on GitHub that they did not get worse
+- Faster first replies, a time limit for a whole reply, and rest for models that just failed

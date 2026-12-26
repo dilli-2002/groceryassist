@@ -21,7 +21,9 @@ concurrency:
 
 env:
   UV_LOCKED: "1"
-  LLM_TIMEOUT_SECONDS: "300" # there is no graphics card here, so replies are slow
+  # There is no graphics card here, so replies are slow.
+  LLM_TIMEOUT_SECONDS: "300"
+  REPLY_TIMEOUT_SECONDS: "900"
 
 jobs:
   scores:

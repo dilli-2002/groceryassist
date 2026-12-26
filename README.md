@@ -338,6 +338,19 @@ Guardrails: Did not refuse a normal message       18/18    18/18  same
   answer, and fails if a score drops by more than one. The tricks and the policy search may
   not drop at all. It uses the local model, so it needs no key.
 
+## Speed and reliability
+
+- **Resting models:** a model that is busy, broken or too slow is asked last for a while.
+  If the provider says how long to wait, we do that, up to 15 minutes.
+- **Time limits:** 30 seconds for one model call, and 60 for all of them in one reply. A
+  model that keeps writing slowly is stopped as well.
+- **No second try:** a failed call goes to the next model, which is quicker and does not
+  use up free limits. A refund that is already saved is always reported.
+- **Remembered answers:** the same policy question is answered from memory for an hour. A
+  changed policy never gets an old answer, and a backup model's answer is not kept.
+- **Ready before the first customer:** the search model loads when the API starts. In one
+  test on a laptop, the first reply took 3.2 seconds instead of 9.3.
+
 ## Monitoring
 
 With [Langfuse](https://langfuse.com) keys in `.env`, you can follow every reply step by

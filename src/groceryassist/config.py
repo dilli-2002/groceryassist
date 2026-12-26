@@ -44,7 +44,8 @@ class Settings(BaseSettings):
         "groq/qwen/qwen3.8-27b",
         "ollama_chat/llama3.2:3b",
     ]
-    llm_timeout_seconds: float = Field(default=30, gt=0)
+    llm_timeout_seconds: float = Field(default=30, gt=0)  # for one model call
+    reply_timeout_seconds: float = Field(default=60, gt=0)  # for all calls of one reply
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     ollama_url: str = "http://localhost:11434"

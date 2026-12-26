@@ -37,7 +37,8 @@ from groceryassist.config import Settings, get_settings
 from groceryassist.guardrails import hide_personal_details
 from groceryassist.limits import Limiter
 from groceryassist.llm import Message, NoModelAvailableError
-from groceryassist.logs import setup_logging
+from groceryassist.logs import log_step, setup_logging
+from groceryassist.policy_search import embedding_model
 from groceryassist.refunds import connect_for_staff, decide_waiting, waiting_refunds
 
 STAFF = "staff"
@@ -217,6 +218,17 @@ class ChatPage(StaticFiles):
         return response
 
 
+def warm_up() -> None:
+    """Load what the first customer would otherwise wait for."""
+    with log_step(logger, "warm_up"):
+        hide_personal_details("")
+        try:
+            embedding_model()
+        except OSError:
+            # Orders and refunds still work, so this is no reason not to start.
+            logger.warning("policy search is not ready")
+
+
 def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_agent) -> FastAPI:
     """Tests pass their own settings and agent here."""
     if settings is None:
@@ -224,6 +236,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         setup_logging(settings.log_level, settings.secrets)
         logging.getLogger("LiteLLM").setLevel(logging.WARNING)  # our own log says the same
         monitoring.start(settings)  # it sends what is left by itself when the app stops
+        warm_up()
     sign_in = SignIn(settings)
     conversations = Conversations()
     messages = Limiter(MESSAGES_PER_HOUR, 60 * 60)

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from openai import OpenAIError
+from openai import APIConnectionError, OpenAIError
 from pydantic import BaseModel, ValidationError
 
 from groceryassist import monitoring
@@ -84,8 +84,54 @@ def total_cost(answers: Iterable[Answer]) -> Decimal | None:
     return sum(known, Decimal(0)) if len(known) == len(costs) else None
 
 
+_ends: ContextVar[float | None] = ContextVar("ends", default=None)
+
+
+@contextmanager
+def time_limit(seconds: float) -> Iterator[None]:
+    """All model calls inside must be ready within this time, together."""
+    before = _ends.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _ends.reset(before)
+
+
+def seconds_left(settings: Settings) -> float:
+    """How long the next model call may take."""
+    ends = _ends.get()
+    left = settings.llm_timeout_seconds
+    return left if ends is None else min(left, ends - time.monotonic())
+
+
 class NoModelAvailableError(Exception):
-    """Every model failed or has no API key."""
+    """Every model failed or has no API key, or the time for the reply is over."""
+
+
+REST_SECONDS = 30
+LONGEST_REST = 15 * 60  # a daily limit can ask for hours, but it slowly comes back sooner
+
+# Models that failed in a way that will probably happen again, and until when.
+_resting: dict[str, float] = {}
+
+
+def is_resting(model: str) -> bool:
+    return time.monotonic() < _resting.get(model, 0)
+
+
+def rest_after(model: str, error: Exception) -> None:
+    """Busy, broken or slow models rest. A problem with one message is no reason to."""
+    status = getattr(error, "status_code", None) or 0
+    if not (isinstance(error, APIConnectionError | TooSlowError) or status == 429 or status >= 500):
+        return
+    seconds = float(REST_SECONDS)
+    headers = getattr(error, "litellm_response_headers", None) or {}
+    if status == 429:
+        try:
+            seconds = float(headers.get("retry-after", REST_SECONDS))
+        except ValueError:
+            pass  # it may also be a date
+    _resting[model] = time.monotonic() + min(max(seconds, 0), LONGEST_REST)
 
 
 def ask(
@@ -95,7 +141,7 @@ def ask(
     tools: Sequence[dict[str, Any]] = (),
     on_text: OnText | None = None,
 ) -> Answer:
-    """Try each model in the order given by the settings.
+    """Try each model in the order given by the settings, but resting ones last.
 
     With an answer_format, the text is JSON that is known to match it.
     With tools, the model may ask for tool calls instead of answering.
@@ -103,10 +149,13 @@ def ask(
     """
     settings = settings or get_settings()
     problems = []
-    for model in settings.llm_models:
+    for model in sorted(settings.llm_models, key=is_resting):
         if needs_key(model, settings):
             problems.append(f"{model}: no API key")
             continue
+        if seconds_left(settings) <= 0:
+            problems.append("no time left")
+            break
         try:
             with monitoring.step("ask a model", "generation", model) as step:
                 answer = ask_model(model, messages, settings, answer_format, tools, on_text)
@@ -119,6 +168,7 @@ def ask(
         # LiteLLM turns every provider's errors into these, including time limits.
         except (OpenAIError, UnusableAnswerError) as error:
             problems.append(f"{model}: {type(error).__name__}")
+            rest_after(model, error)
             if on_text:
                 on_text(None)  # it may have failed halfway
             logger.warning("model failed", extra={"details": {"model": model, "error": str(error)}})
@@ -143,6 +193,10 @@ def ask(
 
 class UnusableAnswerError(Exception):
     """The model replied, but with no text or in the wrong format."""
+
+
+class TooSlowError(UnusableAnswerError):
+    """The model was still writing when its time was over."""
 
 
 def ask_model(
@@ -170,15 +224,16 @@ def ask_model(
         options["stream_options"] = {"include_usage": True}
 
     started = time.perf_counter()
+    seconds = seconds_left(settings)
     response = litellm.completion(
         model=model,
         messages=messages,
-        timeout=settings.llm_timeout_seconds,
+        timeout=seconds,
         max_retries=0,  # trying the next model is quicker than repeating this one
         **options,
     )
     if on_text:
-        response = join_pieces(response, on_text)
+        response = join_pieces(response, on_text, started + seconds)
     message = response.choices[0].message
     text = message.content or ""
     tool_calls = tuple(
@@ -203,10 +258,13 @@ def ask_model(
     )
 
 
-def join_pieces(pieces: Iterable[Any], on_text: OnText) -> Any:
+def join_pieces(pieces: Iterable[Any], on_text: OnText, ends: float) -> Any:
     """Pass on the text while it arrives, then return the same as without streaming."""
     kept = []
     for piece in pieces:
+        # The timeout above starts again with every piece, so it cannot stop a slow writer.
+        if time.perf_counter() > ends:
+            raise TooSlowError("still writing")
         kept.append(piece)
         if piece.choices and (text := piece.choices[0].delta.content):
             on_text(text)
