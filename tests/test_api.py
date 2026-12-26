@@ -100,6 +100,13 @@ def test_chat_continues(client: TestClient) -> None:
     ]
 
 
+def test_chat_forgets_personal_details(client: TestClient) -> None:
+    first = client.post("/v1/chat", json={"message": "I am me@example.com"}, headers=ONE).json()
+    again = {"message": "hi", "conversation_id": first["conversation_id"]}
+    client.post("/v1/chat", json=again, headers=ONE)
+    assert FakeAgent.asked[1][2][0] == {"role": "user", "content": "I am [email]"}
+
+
 def test_cannot_read_another_customers_chat(client: TestClient) -> None:
     first = client.post("/v1/chat", json={"message": "secret"}, headers=ONE).json()
     again = {"message": "hi", "conversation_id": first["conversation_id"]}

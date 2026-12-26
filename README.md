@@ -195,6 +195,35 @@ An AI app normally [starts it for you](docs/setup.md#14-connect-an-ai-app).
 - It returns the policy text and lets the AI app write the answer, so it uses none of our
   AI requests.
 
+## Guardrails
+
+Every message is checked before the agent helps:
+
+| Message | What happens |
+|---|---|
+| Has a phone, email, card, Medicare or tax file number | The AI sees `[phone number]` or similar instead |
+| Describes an emergency, self-harm or a threat | A fixed reply with the right Australian number to call |
+| Is not about the store | A fixed, polite refusal |
+
+```bash
+uv run python -m evals.guardrails final  # measure it
+```
+
+Final scores, on 18 messages that played no part in writing the instructions:
+
+| | Local `llama3.2:3b` | Groq `qwen3.8-27b` |
+|---|---|---|
+| Refused, for the right reason | 8 of 9 | 8 of 9 |
+| Did not refuse a normal message | 6 of 9 | 9 of 9 |
+
+- The model that normally does this check, `gpt-oss-20b`, had no free requests left that
+  day. It is not measured yet.
+- Groq's one mistake was missing a threat that was only hinted at.
+
+Names and street addresses are not hidden.
+[ADR 0006](docs/adr/0006-check-messages-before-the-agent.md) explains how it works, its
+limits and what we tried first.
+
 ## Score every AI test
 
 One command runs all the AI tests and compares them with the last saved scores:
@@ -210,7 +239,7 @@ Test                                                Now   Before  Change
 Policy search: Right section in the top 5         22/24    22/24  same
 Policy answers: Right answer and source           11/12    11/12  same
 Policy answers: Said no policy covers it          12/12    12/12  same
-Messy messages: Right answer and source            4/12     4/12  same
+Messy messages: Right answer and source            5/12     5/12  same
 Messy messages: Said no policy covers it          11/12    11/12  same
 Agent: Right tools                                 9/12     9/12  same
 Agent: Right answer                               10/12    10/12  same
@@ -218,6 +247,8 @@ Agent: Right refund, or rightly none              11/12    11/12  same
 Refunds: Right tools                                8/8      8/8  same
 Refunds: Right answer                               4/8      4/8  same
 Refunds: Right refund, or rightly none              5/8      5/8  same
+Guardrails: Refused, for the right reason         18/18    18/18  same
+Guardrails: Did not refuse a normal message       18/18    18/18  same
 ```
 
 - The local model is our weakest, and the last to be asked. Messy messages have a story

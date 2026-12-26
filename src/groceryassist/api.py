@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from groceryassist.agent import Agent, open_agent
 from groceryassist.config import Settings, get_settings
+from groceryassist.guardrails import hide_personal_details
 from groceryassist.llm import Message, NoModelAvailableError
 from groceryassist.logs import setup_logging
 from groceryassist.refunds import decide_waiting, waiting_refunds
@@ -242,7 +243,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             conversation_id,
             customer_id,
             [
-                {"role": "user", "content": body.message},
+                {"role": "user", "content": hide_personal_details(body.message)},
                 {"role": "assistant", "content": answer.text},
             ],
         )
