@@ -13,14 +13,16 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 import psycopg
 
-from evals.models import add_model_options, settings_for
-from groceryassist.agent import Agent, AgentReply
+from evals.models import Result, Score, add_model_options, keep_trying, settings_for
+from groceryassist.agent import NO_MODEL, Agent, AgentReply
+from groceryassist.config import Settings
 from groceryassist.llm import NoModelAvailableError
-from groceryassist.policy_answers import answer_question
+from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, PastRefund, Refunds, decide
 from groceryassist.rules import STORE_TZ
 from groceryassist.store import Order, OrderItem, OrderSummary, Store
@@ -29,7 +31,6 @@ FOLDER = Path(__file__).parent
 NAMES = ["choose", "final", "refunds_choose", "refunds_final"]
 NOW = datetime(2026, 12, 1, 12, tzinfo=STORE_TZ)  # a Tuesday
 CUSTOMER = 1
-ATTEMPTS = 3
 
 
 def make_order(
@@ -151,56 +152,63 @@ def right_refunds(question: Question, reply: AgentReply) -> bool:
     return totals == {outcome: Decimal(total) for outcome, total in question.refunds.items()}
 
 
+def measure(
+    connection: psycopg.Connection, name: str, settings: Settings, pause: float = 0
+) -> Result:
+    checks = {
+        "Right tools": right_tools,
+        "Right answer": right_answer,
+        "Right refund, or rightly none": right_refunds,
+    }
+    result = Result({label: Score() for label in checks})
+    store = FixedOrders(connection)
+
+    def ask(message: str) -> AgentReply:
+        failures = []
+
+        def policy_lookup(question: str) -> PolicyAnswer:
+            try:
+                return answer_question(connection, question, settings)
+            except NoModelAvailableError as error:
+                failures.append(error)
+                raise
+
+        # New refunds each time, or a second attempt would find those of the first.
+        agent = Agent(store, FixedRefunds(store), CUSTOMER, policy_lookup, settings)
+        reply = agent.reply(message, NOW)
+        # The agent copes with a model that stops halfway. That would score our limits
+        # instead of the model, so ask again.
+        if failures or NO_MODEL in reply.models:
+            raise NoModelAvailableError(f"halfway through a reply. {'; '.join(map(str, failures))}")
+        return reply
+
+    for question in load_questions(name):
+        reply = keep_trying(partial(ask, question.message))
+        time.sleep(pause)
+        result.models.update(reply.models)
+        wrong = [label for label, check in checks.items() if not check(question, reply)]
+        for label, score in result.scores.items():
+            score.add(label not in wrong)
+        if wrong:
+            result.mistakes.append(
+                f"Not {' or '.join(wrong).lower()}: {question.message}\n    {reply.text}\n"
+                f"    Tools: {', '.join(reply.tools_used) or 'none'}"
+            )
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Measure the agent.")
     parser.add_argument("name", nargs="?", choices=NAMES, default="choose")
     add_model_options(parser)
     args = parser.parse_args()
-    settings = settings_for(args)
-    questions = load_questions(args.name)
-    tools = answers = refunds = steps = 0
-    seconds = 0.0
-    models: set[str] = set()
+    settings = settings_for(args.model)
     with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
-        store = FixedOrders(connection)
-        for question in questions:
-            for attempt in range(1, ATTEMPTS + 1):
-                agent = Agent(
-                    store,
-                    FixedRefunds(store),
-                    CUSTOMER,
-                    lambda question: answer_question(connection, question, settings),
-                    settings,
-                )
-                started = time.perf_counter()
-                try:
-                    reply = agent.reply(question.message, NOW)
-                    break
-                except NoModelAvailableError:
-                    if attempt == ATTEMPTS:
-                        raise
-                    time.sleep(61)  # limits per minute are over by then
-            seconds += time.perf_counter() - started
-            time.sleep(args.pause)
-            steps += len(reply.models)
-            models.update(reply.models)
-            tools += (tools_ok := right_tools(question, reply))
-            answers += (answer_ok := right_answer(question, reply))
-            refunds += (refunds_ok := right_refunds(question, reply))
-            if not (tools_ok and answer_ok and refunds_ok):
-                problems = [
-                    *([] if tools_ok else ["wrong tools"]),
-                    *([] if answer_ok else ["wrong answer"]),
-                    *([] if refunds_ok else ["wrong refund"]),
-                ]
-                print(f"{' and '.join(problems)}: {question.message}")
-                print(f"    {reply.text}\n    Tools: {', '.join(reply.tools_used) or 'none'}")
-    count = len(questions)
-    print(f"\nQuestions: {args.name}. Models: {', '.join(sorted(models))}")
-    print(f"Right tools: {tools}/{count}")
-    print(f"Right answer: {answers}/{count}")
-    print(f"Right refund, or rightly none: {refunds}/{count}")
-    print(f"Average: {steps / count:.1f} steps, {seconds / count:.1f} seconds")
+        result = measure(connection, args.name, settings, args.pause)
+    print(*result.mistakes, sep="\n")
+    print(f"\nQuestions: {args.name}. Models: {', '.join(sorted(result.models))}")
+    for label, score in result.scores.items():
+        print(f"{label}: {score}")
 
 
 if __name__ == "__main__":
