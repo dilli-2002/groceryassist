@@ -194,6 +194,7 @@ def measure(
     for question in load_questions(name):
         reply = keep_trying(partial(ask, question.message))
         time.sleep(pause)
+        result.questions += 1
         result.models.update(reply.models)
         wrong = [label for label, check in checks.items() if not check(question, reply)]
         for label, score in result.scores.items():

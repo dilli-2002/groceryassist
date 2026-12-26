@@ -8,15 +8,20 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
 
+from groceryassist import monitoring
 from groceryassist.config import Settings, get_settings
 from groceryassist.logs import setup_logging
+from groceryassist.prices import cost
 
 # LiteLLM reads these when it is imported. They stop it from copying .env into the
 # environment, and from downloading its price list on every start.
@@ -53,6 +58,31 @@ class Answer:
     seconds: float
     tool_calls: tuple[ToolCall, ...] = ()
 
+    @property
+    def cost(self) -> Decimal | None:
+        return cost(self.model, self.input_tokens, self.output_tokens)
+
+
+_counts: ContextVar[tuple[list[Answer], ...]] = ContextVar("counts", default=())
+
+
+@contextmanager
+def count_answers() -> Iterator[list[Answer]]:
+    """Collect every model answer given inside, for example to add up the cost."""
+    answers: list[Answer] = []
+    before = _counts.set((*_counts.get(), answers))
+    try:
+        yield answers
+    finally:
+        _counts.reset(before)
+
+
+def total_cost(answers: Iterable[Answer]) -> Decimal | None:
+    """None if any price is unknown, because the total would look too low."""
+    costs = [answer.cost for answer in answers]
+    known = [one for one in costs if one is not None]
+    return sum(known, Decimal(0)) if len(known) == len(costs) else None
+
 
 class NoModelAvailableError(Exception):
     """Every model failed or has no API key."""
@@ -78,7 +108,14 @@ def ask(
             problems.append(f"{model}: no API key")
             continue
         try:
-            answer = ask_model(model, messages, settings, answer_format, tools, on_text)
+            with monitoring.step("ask a model", "generation", model) as step:
+                answer = ask_model(model, messages, settings, answer_format, tools, on_text)
+                price = answer.cost
+                step.used(
+                    answer.input_tokens,
+                    answer.output_tokens,
+                    None if price is None else float(price),
+                )
         # LiteLLM turns every provider's errors into these, including time limits.
         except (OpenAIError, UnusableAnswerError) as error:
             problems.append(f"{model}: {type(error).__name__}")
@@ -98,6 +135,8 @@ def ask(
                 }
             },
         )
+        for answers in _counts.get():
+            answers.append(answer)
         return answer
     raise NoModelAvailableError("; ".join(problems))
 

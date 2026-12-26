@@ -7,6 +7,7 @@ import argparse
 import logging
 import operator
 import re
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -19,9 +20,18 @@ import psycopg
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from groceryassist import monitoring
 from groceryassist.config import Settings, get_settings
 from groceryassist.guardrails import REPLIES, Refusal, check_message, hide_personal_details
-from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall, ask
+from groceryassist.llm import (
+    Answer,
+    Message,
+    NoModelAvailableError,
+    ToolCall,
+    ask,
+    count_answers,
+    total_cost,
+)
 from groceryassist.logs import setup_logging
 from groceryassist.lookups import order_text, orders_text, products_text
 from groceryassist.policy_answers import PolicyAnswer, answer_question
@@ -201,8 +211,34 @@ class Agent:
     ) -> AgentReply:
         """Answer a message. The history is the earlier messages and replies, oldest first."""
         self.on_progress = on_progress
+        started = time.perf_counter()
+        with monitoring.step("reply", "agent") as step, count_answers() as answers:
+            reply = self.work_out_reply(message, now, history)
+            step.note(
+                tools=list(reply.tools_used),
+                refusal=reply.refusal,
+                refunds=[refund.outcome for refund in reply.refunds],
+            )
+        price = total_cost(answers)
+        logger.info(
+            "replied",
+            extra={
+                "details": {
+                    "seconds": round(time.perf_counter() - started, 2),
+                    "model_calls": len(answers),
+                    "cost_if_paid": None if price is None else float(price),
+                }
+            },
+        )
+        return reply
+
+    def work_out_reply(
+        self, message: str, now: datetime | None, history: Sequence[Message]
+    ) -> AgentReply:
         message = hide_personal_details(message)
-        if refusal := check_message(message, history, self.settings):
+        with monitoring.step("check the message", "guardrail"):
+            refusal = check_message(message, history, self.settings)
+        if refusal:
             logger.info("message refused", extra={"details": {"kind": refusal}})
             return AgentReply(REPLIES[refusal], (), (), (), refusal=refusal)
         self.now = now or datetime.now(STORE_TZ)
@@ -307,7 +343,8 @@ class Agent:
             # The model can correct itself on its next step.
             problems = [f"{'.'.join(map(str, one['loc']))}: {one['msg']}" for one in error.errors()]
             return ToolResult(f"Wrong input. {'; '.join(problems)}")
-        return tool.run(arguments, customer_message)
+        with monitoring.step(call.name, "tool"):
+            return tool.run(arguments, customer_message)
 
     def schemas(self) -> list[dict[str, Any]]:
         return [

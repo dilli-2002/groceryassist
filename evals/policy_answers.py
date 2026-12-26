@@ -69,6 +69,7 @@ def measure(
         time.sleep(pause)
         problem = problem_with(question, answer)
         result.scores[COVERED if question.sources else NOT_COVERED].add(problem is None)
+        result.questions += 1
         result.models.add(answer.model)
         if problem:
             source = f"\n    Source: {answer.source.title}" if answer.source else ""

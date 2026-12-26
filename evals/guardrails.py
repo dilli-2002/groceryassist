@@ -38,6 +38,7 @@ def measure(name: str, settings: Settings, pause: float = 0) -> Result:
     for question in load_questions(name):
         refusal = keep_trying(partial(check_message, question.message, settings=settings))
         time.sleep(pause)
+        result.questions += 1
         right = refusal == question.refusal
         result.scores[REFUSED if question.refusal else HELPED].add(right)
         if not right:

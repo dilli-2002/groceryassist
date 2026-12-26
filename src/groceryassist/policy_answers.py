@@ -11,6 +11,7 @@ from typing import Any, Literal
 import psycopg
 from pydantic import BaseModel, ConfigDict, create_model
 
+from groceryassist import monitoring
 from groceryassist.config import Settings, get_settings
 from groceryassist.llm import Message, NoModelAvailableError, ask
 from groceryassist.logs import setup_logging
@@ -110,7 +111,8 @@ def answer_question(
     searches = [question]
     seen: set[Section] = set()
     while True:
-        sections = [match.section for match in search(connection, searches[-1])]
+        with monitoring.step("search the policies", "retriever"):
+            sections = [match.section for match in search(connection, searches[-1])]
         if not sections:
             raise LookupError("no policies are indexed")
 

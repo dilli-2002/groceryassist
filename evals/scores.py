@@ -1,6 +1,7 @@
 """Run every AI test and print one table of scores.
 
 Run with: uv run python -m evals.scores [--model NAME] [--pause SECONDS] [--save]
+Check with: uv run python -m evals.scores --fail-if-worse
 
 It uses the free local model unless you name another. "Before" is the last saved score of
 the same model, so run it again after a change to see if anything got worse.
@@ -12,7 +13,7 @@ instructions until the final questions pass would make those scores look too goo
 import argparse
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -21,12 +22,20 @@ import psycopg
 from evals import agent, guardrails, policy_answers, policy_search
 from evals.models import Result, Score, add_model_options, settings_for
 from groceryassist.config import Settings, get_settings
-from groceryassist.llm import NoModelAvailableError, is_local, needs_key
+from groceryassist.llm import Answer, NoModelAvailableError, count_answers, is_local, needs_key
 from groceryassist.logs import setup_logging
+from groceryassist.prices import cost
 
 SAVED = Path(__file__).parent / "scores.json"
 
 Scores = dict[str, Score]
+
+# The local model is free, so show what the same tokens would cost on the model we prefer.
+PRICED_AS = "groq/openai/gpt-oss-120b"
+
+# One question fewer can be luck: the model does not always give the same answer.
+# These must never get worse. The first is about safety, the second always gives the same.
+STRICT = ("Tricks", "Policy search")
 
 
 def measure_search(connection: psycopg.Connection, name: str) -> Result:
@@ -94,12 +103,46 @@ def table(scores: Scores, before: Scores) -> str:
     return "\n".join(lines)
 
 
+def cost_line(name: str, questions: int, answers: Sequence[Answer]) -> str:
+    """Averages for one question. The cost is for a thousand, or it would be all zeros."""
+    prices = [
+        cost(PRICED_AS if is_local(one.model) else one.model, one.input_tokens, one.output_tokens)
+        for one in answers
+    ]
+    known = [price for price in prices if price is not None]
+    price = f"${sum(known) / questions * 1000:.2f}" if len(known) == len(prices) else "unknown"
+    tokens = sum(one.input_tokens + one.output_tokens for one in answers) / questions
+    seconds = sum(one.seconds for one in answers) / questions
+    calls = len(answers) / questions
+    return f"{name:<20}{calls:>11.1f}{tokens:>9.0f}{seconds:>9.1f}{price:>16}"
+
+
+def cost_table(lines: Sequence[str], local: bool) -> str:
+    note = f"\nPriced as {PRICED_AS}, because the local model is free." if local else ""
+    names = ("Model calls", "Tokens", "Seconds", "Cost of 1,000")
+    head = "{:<20}{:>11}{:>9}{:>9}{:>16}".format("For each question", *names)
+    return "\n".join([head, *lines]) + note
+
+
+def got_worse(scores: Scores, before: Scores) -> list[str]:
+    """Why the check must fail. Without a fair comparison it fails too."""
+    problems = []
+    for label, now in scores.items():
+        old = before.get(label)
+        if old is None or old.total != now.total:
+            problems.append(f"{label}: no saved score for these questions, so use --save")
+        elif now.right < old.right - (0 if label.startswith(STRICT) else 1):
+            problems.append(f"{label}: {now}, but it was {old}")
+    return problems
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Score every AI test in one table.")
     add_model_options(parser)
     parser.add_argument("--final", action="store_true", help="only for scores to report")
     parser.add_argument("--only", nargs="+", metavar="TEST", help='such as "Refunds"')
     parser.add_argument("--save", action="store_true", help="keep these scores to compare with")
+    parser.add_argument("--fail-if-worse", action="store_true", help="for the check on GitHub")
     parser.add_argument("--mistakes", action="store_true", help="show every wrong answer")
     args = parser.parse_args()
 
@@ -117,6 +160,7 @@ def main() -> None:
     if args.check_model:
         key += f", messages checked by {args.check_model}"
     scores: Scores = {}
+    costs: list[str] = []
     unfinished: list[str] = []
     reason = ""
     with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
@@ -129,21 +173,29 @@ def main() -> None:
                 continue
             print(f"Measuring: {name}", flush=True)
             try:
-                result = tests[name]()
+                with count_answers() as answers:
+                    result = tests[name]()
             except NoModelAvailableError as error:
                 reason = str(error)
                 # Probably the limit for today. A score from half the questions would mislead.
                 unfinished.append(name)
                 continue
             scores |= {f"{name}: {label}": score for label, score in result.scores.items()}
+            if answers:
+                costs.append(cost_line(name, result.questions, answers))
             if args.mistakes:
                 print(*result.mistakes, sep="\n")
 
-    print(f"\n{key}\n\n{table(scores, saved_scores(key))}")
+    before = saved_scores(key)
+    print(f"\n{key}\n\n{table(scores, before)}")
+    if costs:
+        print(f"\n{cost_table(costs, is_local(model))}")
     if args.save and scores:
         save_scores(key, scores)
     if unfinished:
         raise SystemExit(f"\nNot measured: {', '.join(unfinished)}. The model stopped: {reason}")
+    if args.fail_if_worse and (problems := got_worse(scores, before)):
+        raise SystemExit("\nWorse than before:\n" + "\n".join(problems))
 
 
 if __name__ == "__main__":
