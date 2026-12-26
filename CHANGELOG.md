@@ -10,6 +10,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Development setup guide
 - Python package with settings checked at startup
 - Linting, formatting and type checks before every commit
+- All checks and tests run on GitHub for every pull request
 - Synthetic data generator with repeatable output
 - Postgres in Docker with the store tables and a read-only user
 - Versioned database changes with Alembic
@@ -35,4 +36,3 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - One command that scores every AI test and compares it with the last saved scores
 - A second Groq model as a backup, with its own free daily limit
 - Test coverage, and a test of a whole refund from sign-in to staff approval
-- All checks and tests run on GitHub for every pull request
