@@ -10,7 +10,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -30,10 +30,12 @@ from groceryassist.llm import (
     ToolCall,
     ask,
     count_answers,
+    time_limit,
     total_cost,
 )
 from groceryassist.logs import setup_logging
 from groceryassist.lookups import order_text, orders_text, products_text
+from groceryassist.memory import Memory
 from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, Reason, Refunds, connect_for_refunds
 from groceryassist.rules import STORE_TZ
@@ -212,7 +214,8 @@ class Agent:
         """Answer a message. The history is the earlier messages and replies, oldest first."""
         self.on_progress = on_progress
         started = time.perf_counter()
-        with monitoring.step("reply", "agent") as step, count_answers() as answers:
+        limit = time_limit(self.settings.reply_timeout_seconds) if self.settings else nullcontext()
+        with limit, monitoring.step("reply", "agent") as step, count_answers() as answers:
             reply = self.work_out_reply(message, now, history)
             step.note(
                 tools=list(reply.tools_used),
@@ -408,6 +411,10 @@ def to_claim(given: RefundInput) -> Claim:
     return Claim(given.order_id, given.reason, items)
 
 
+# Shared by all customers. That is safe: policy answers do not depend on who asks.
+POLICY_MEMORY: Memory[PolicyAnswer] = Memory(seconds=60 * 60)
+
+
 @contextmanager
 def open_agent(settings: Settings, customer_id: int) -> Iterator[Agent]:
     """An agent connected to the database, for one signed-in customer."""
@@ -420,7 +427,7 @@ def open_agent(settings: Settings, customer_id: int) -> Iterator[Agent]:
             Store(connection),
             Refunds(refunds_connection),
             customer_id,
-            lambda question: answer_question(connection, question, settings),
+            lambda question: answer_question(connection, question, settings, memory=POLICY_MEMORY),
             settings,
         )
 

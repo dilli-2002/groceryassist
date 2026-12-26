@@ -9,7 +9,9 @@ from pydantic import BaseModel, ValidationError
 
 from evals.policy_answers import NAMES, Question, load_questions, problem_with
 from groceryassist import policy_answers
+from groceryassist.config import Settings
 from groceryassist.llm import Answer, Message
+from groceryassist.memory import Memory
 from groceryassist.policy_answers import (
     NO_POLICY,
     NewSearch,
@@ -95,7 +97,7 @@ class FakeStore:
             self.asked.append(messages)
             fits = SECTIONS[1].text in messages[0]["content"]
             reply = {"source": SECTIONS[1].title if fits else "No policy", "answer": "Yes."}
-        return Answer(json.dumps(reply), "fake", 1, 1, 0.1)
+        return Answer(json.dumps(reply), "ollama-fake", 1, 1, 0.1)
 
 
 MESSAGE = "Long story, but can I call it off?"
@@ -169,16 +171,72 @@ def test_expected_sources_exist(name: str) -> None:
 )
 def test_marking_is_strict(text: str, source: Section | None, problem: str | None) -> None:
     question = Question("How long do I have?", [SECTIONS[0].title], ["48"])
-    assert problem_with(question, PolicyAnswer(text, source, "fake")) == problem
+    assert problem_with(question, PolicyAnswer(text, source, "ollama-fake")) == problem
 
 
 def test_marking_understands_short_forms() -> None:
     question = Question("Am I charged?", [SECTIONS[1].title], ["not"])
-    answer = PolicyAnswer("You won\u2019t be charged.", SECTIONS[1], "fake")
+    answer = PolicyAnswer("You won\u2019t be charged.", SECTIONS[1], "ollama-fake")
     assert problem_with(question, answer) is None
 
 
 def test_marking_expects_no_answer_without_a_policy() -> None:
     question = Question("Do you sell gift cards?", [], [])
-    assert problem_with(question, PolicyAnswer(NO_POLICY, None, "fake")) is None
-    assert problem_with(question, PolicyAnswer("Yes!", SECTIONS[0], "fake"))
+    assert problem_with(question, PolicyAnswer(NO_POLICY, None, "ollama-fake")) is None
+    assert problem_with(question, PolicyAnswer("Yes!", SECTIONS[0], "ollama-fake"))
+
+
+URL = "postgresql://user:not-a-real-password@localhost:5432/test"
+
+
+def settings_with(*models: str) -> Settings:
+    values: dict[str, Any] = dict.fromkeys(
+        ("database_url", "database_readonly_url", "database_refunds_url", "database_staff_url"), URL
+    )
+    return Settings(_env_file=None, llm_models=list(models), **values)
+
+
+def ask_twice(patch: pytest.MonkeyPatch, first: str, second: str, **changes: Any) -> int:
+    """How many times the model was asked."""
+    found = changes.get("found", [SECTIONS, SECTIONS])
+    store = FakeStore(patch, found, [])
+    settings = settings_with(*changes.get("models", ["ollama-fake"]))
+    memory: Memory[PolicyAnswer] = Memory(seconds=60)
+    answers = [
+        answer_question(NO_DATABASE, question, settings, memory=memory)
+        for question in (first, second)
+    ]
+    assert [answer.searches for answer in answers] == [(first,), (second,)]
+    assert "Mei" not in str(memory.results)
+    return len(store.asked)
+
+
+def test_repeated_question_is_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ask_twice(monkeypatch, "Mei here. Can I cancel?", "mei here.  can I CANCEL") == 1
+
+
+def test_different_question_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert ask_twice(monkeypatch, "Can I cancel?", "Can I cancel today?") == 2
+
+
+def test_changed_policy_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    changed = [SECTIONS[0], Section("Cancellations", "Cancelling an order", "Never.")]
+    assert ask_twice(monkeypatch, "Can I cancel?", "Can I cancel?", found=[SECTIONS, changed]) == 2
+
+
+def test_missing_policy_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = [SECTIONS[:1]] * 2
+    assert ask_twice(monkeypatch, "Can I cancel?", "Can I cancel?", found=found) == 2
+
+
+@pytest.mark.parametrize(
+    ("models", "times"),
+    [
+        (["ollama-better", "ollama-fake"], 2),  # a backup answered
+        (["groq/no-key", "ollama-fake"], 1),  # the first one can never answer
+    ],
+)
+def test_backup_answers_are_not_kept(
+    monkeypatch: pytest.MonkeyPatch, models: list[str], times: int
+) -> None:
+    assert ask_twice(monkeypatch, "Can I cancel?", "Can I cancel?", models=models) == times

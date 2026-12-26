@@ -369,3 +369,11 @@ def test_staff_decide_a_waiting_refund(
     assert saved == [(status, "person")]
     assert real.get("/v1/refunds/waiting", headers=staff).json() == []
     assert real.post(path, json={"decision": "approve"}, headers=staff).status_code == 409
+
+
+def test_starts_without_the_search_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> None:
+        raise OSError("not downloaded")
+
+    monkeypatch.setattr(api, "embedding_model", missing)
+    api.warm_up()

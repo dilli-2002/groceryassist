@@ -3,9 +3,11 @@
 Run with: uv run python -m groceryassist.policy_answers "my eggs were smashed"
 """
 
+import hashlib
+import json
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import psycopg
@@ -13,8 +15,9 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from groceryassist import monitoring
 from groceryassist.config import Settings, get_settings
-from groceryassist.llm import Message, NoModelAvailableError, ask
+from groceryassist.llm import Message, NoModelAvailableError, ask, needs_key
 from groceryassist.logs import setup_logging
+from groceryassist.memory import Memory
 from groceryassist.policy_search import Section, search
 
 NO_POLICY = "I don't have a policy for that."
@@ -87,6 +90,21 @@ def build_messages(question: str, sections: Sequence[Section]) -> list[Message]:
     ]
 
 
+def memory_key(question: str, sections: Sequence[Section], settings: Settings) -> str:
+    """The same question, apart from capitals, spaces and the last mark.
+
+    The sections are in it too, so a changed policy never gets an old answer. It is a hash,
+    so the memory does not hold the question itself.
+    """
+    words = " ".join(question.lower().split()).rstrip(" ?!.")
+    parts = [words, settings.llm_models, INSTRUCTIONS, [section.text for section in sections]]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def is_first_choice(model: str, settings: Settings) -> bool:
+    return model == next((one for one in settings.llm_models if not needs_key(one, settings)), None)
+
+
 def reword(question: str, searches: Sequence[str], settings: Settings | None) -> str:
     """Turn the customer's message into a search we have not tried."""
     tried = "\n".join(f"- {search}" for search in searches[1:]) or "- only the message itself"
@@ -102,12 +120,14 @@ def answer_question(
     question: str,
     settings: Settings | None = None,
     extra_searches: int = EXTRA_SEARCHES,
+    memory: Memory[PolicyAnswer] | None = None,
 ) -> PolicyAnswer:
     """Answer from the closest sections.
 
     If none fits, reword the search and try again, up to extra_searches times. Each extra
-    search adds up to two model calls.
+    search adds up to two model calls. With a memory, a repeated question needs none.
     """
+    settings = settings or get_settings()
     searches = [question]
     seen: set[Section] = set()
     while True:
@@ -119,13 +139,21 @@ def answer_question(
         # Asking about the same sections again would only get the same reply.
         if not seen.issuperset(sections):
             seen.update(sections)
+            key = memory_key(question, sections, settings)
+            if memory and (known := memory.get(key)):
+                with monitoring.step("reuse an earlier answer"):
+                    return replace(known, searches=tuple(searches))
             # Always the customer's own words: a reworded search may have changed the meaning.
             messages = build_messages(question, sections)
             result = ask(messages, settings, reply_format(sections))
             reply = Reply.model_validate_json(result.text)
             source = next((one for one in sections if one.title == reply.source), None)
             if source and reply.answer.strip():
-                return PolicyAnswer(reply.answer.strip(), source, result.model, tuple(searches))
+                answer = PolicyAnswer(reply.answer.strip(), source, result.model, tuple(searches))
+                # A backup model's answer may be worse, so it is used only once.
+                if memory and is_first_choice(result.model, settings):
+                    memory.add(key, replace(answer, searches=()))
+                return answer
 
         if len(searches) > extra_searches:
             break

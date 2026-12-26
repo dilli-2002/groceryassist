@@ -3,9 +3,10 @@
 import json
 import logging
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 from functools import partial
+from types import SimpleNamespace
 from typing import Any, cast
 
 import psycopg
@@ -14,7 +15,9 @@ import pytest
 from evals import agent as agent_eval
 from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
 from groceryassist import agent as agent_module
+from groceryassist import llm
 from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply, Progress
+from groceryassist.config import Settings
 from groceryassist.guardrails import REPLIES
 from groceryassist.llm import Answer, Message, NoModelAvailableError, OnText, ToolCall
 from groceryassist.policy_answers import NO_POLICY, PolicyAnswer
@@ -491,3 +494,47 @@ def test_saved_refund_always_has_the_right_amount(
 def test_whole_dollars_may_be_short() -> None:
     assert agent_module.names_amount("You get $13 back", Decimal("13.00"))
     assert not agent_module.names_amount("You get $13.50 back", Decimal("13.00"))
+
+
+def test_whole_reply_has_a_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check of the message, each step and each lookup share one limit."""
+    seen: list[float | None] = []
+
+    def note(*_: object, **__: object) -> None:
+        seen.append(llm._ends.get())
+
+    def policy(question: str) -> PolicyAnswer:
+        note()
+        return policy_lookup(question)
+
+    script = Script(monkeypatch, [("policy_answer", {"question": "late"})], "You get 10% back.")
+
+    def noted_ask(*given: Any, **named: Any) -> Answer:
+        note()
+        return script.ask(*given, **named)
+
+    monkeypatch.setattr(agent_module, "check_message", note)
+    monkeypatch.setattr(agent_module, "ask", noted_ask)
+    settings = cast(Settings, SimpleNamespace(reply_timeout_seconds=60))
+    store = FakeStore(NO_DATABASE)
+    Agent(store, FixedRefunds(store), CUSTOMER, policy, settings).reply("late?", NOW)
+    assert len(seen) == 4 and None not in seen and len(set(seen)) == 1
+    assert llm._ends.get() is None
+
+
+def test_customers_share_the_policy_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    memories = []
+    connection = SimpleNamespace(autocommit=True)
+
+    def answer(*_: object, memory: object) -> PolicyAnswer:
+        memories.append(memory)
+        return PolicyAnswer(NO_POLICY, None, "fake")
+
+    monkeypatch.setattr(psycopg, "connect", lambda *_, **__: nullcontext())
+    monkeypatch.setattr(agent_module, "connect_for_refunds", lambda _: nullcontext(connection))
+    monkeypatch.setattr(agent_module, "answer_question", answer)
+    settings = cast(Settings, SimpleNamespace(database_readonly_url=""))
+    for customer in (1, 2):
+        with agent_module.open_agent(settings, customer) as agent:
+            agent.policy_lookup("late?")
+    assert memories == [agent_module.POLICY_MEMORY] * 2
