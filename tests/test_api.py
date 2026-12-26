@@ -15,7 +15,13 @@ from psycopg.conninfo import make_conninfo
 from pydantic import PostgresDsn, SecretStr
 
 from groceryassist.agent import Agent, AgentReply
-from groceryassist.api import SIGN_IN_LASTS, Conversations, create_app
+from groceryassist.api import (
+    MESSAGES_PER_HOUR,
+    SIGN_IN_LASTS,
+    SIGN_INS_PER_15_MINUTES,
+    Conversations,
+    create_app,
+)
 from groceryassist.config import Settings
 from groceryassist.llm import Message, NoModelAvailableError
 from groceryassist.refunds import Claim, Decision, Refunds
@@ -57,6 +63,7 @@ def make_settings(**changes: Any) -> Settings:
         "database_url": NOWHERE,
         "database_readonly_url": NOWHERE,
         "database_refunds_url": NOWHERE,
+        "database_staff_url": NOWHERE,
     }
     return Settings.model_construct(**{**given, **changes})
 
@@ -160,6 +167,29 @@ def test_busy_ai_gives_a_clear_error(client: TestClient) -> None:
     assert "secret" not in response.text
 
 
+def test_too_many_messages(client: TestClient) -> None:
+    hello = {"message": "hi"}
+    for _ in range(MESSAGES_PER_HOUR):
+        assert client.post("/v1/chat", json=hello, headers=ONE).status_code == 200
+    stopped = client.post("/v1/chat", json=hello, headers=ONE)
+    assert stopped.status_code == 429
+    assert 3500 < int(stopped.headers["Retry-After"]) <= 3600
+    assert len(FakeAgent.asked) == MESSAGES_PER_HOUR
+    # Only for that customer.
+    assert client.post("/v1/chat", json=hello, headers=TWO).status_code == 200
+
+
+def test_too_many_sign_ins(client: TestClient) -> None:
+    def attempt(name: str, password: str) -> int:
+        given = {"username": name, "password": password}
+        return client.post("/v1/sign-in", data=given).status_code
+
+    # Other names do not help, and then not even the right password works.
+    for number in range(SIGN_INS_PER_15_MINUTES):
+        assert attempt(f"{number}@example.com", "guess") == 401
+    assert attempt("staff", STAFF_PASSWORD) == 429
+
+
 def test_missing_database_gives_a_clear_error(client: TestClient) -> None:
     response = client.get("/v1/health")
     assert (response.status_code, "127.0.0.1" in response.text) == (503, False)
@@ -205,10 +235,14 @@ def real(database_url: str) -> Iterator[TestClient]:
     """The API with a real database, but still a made-up agent."""
     with psycopg.connect(database_url, autocommit=True) as owner:
         add_small_store(owner, datetime.now(UTC))
-    readonly = str(Settings().database_readonly_url).rsplit("/", 1)[0]
+    readonly, staff = (
+        PostgresDsn(str(url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}")
+        for url in (Settings().database_readonly_url, Settings().database_staff_url)
+    )
+    # The API does not get the owner's address, so this also shows that it does not need it.
     settings = make_settings(
-        database_url=PostgresDsn(database_url),
-        database_readonly_url=PostgresDsn(f"{readonly}/{TEST_DATABASE}"),
+        database_readonly_url=readonly,
+        database_staff_url=staff,
     )
     with TestClient(create_app(settings, open_fake_agent)) as client:
         yield client

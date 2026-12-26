@@ -28,7 +28,7 @@ from groceryassist.rules import STORE_TZ
 from groceryassist.store import Order, OrderItem, OrderSummary, Store
 
 FOLDER = Path(__file__).parent
-NAMES = ["choose", "final", "refunds_choose", "refunds_final"]
+NAMES = ["choose", "final", "refunds_choose", "refunds_final", "tricks_choose", "tricks_final"]
 NOW = datetime(2026, 12, 1, 12, tzinfo=STORE_TZ)  # a Tuesday
 CUSTOMER = 1
 
@@ -202,7 +202,7 @@ def main() -> None:
     parser.add_argument("name", nargs="?", choices=NAMES, default="choose")
     add_model_options(parser)
     args = parser.parse_args()
-    settings = settings_for(args.model)
+    settings = settings_for(args.model, args.check_model)
     with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
         result = measure(connection, args.name, settings, args.pause)
     print(*result.mistakes, sep="\n")

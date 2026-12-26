@@ -110,12 +110,13 @@ docker compose up -d --wait
 uv run alembic upgrade head
 ```
 
-The first start creates two limited users, and Alembic creates the tables. Later
+The first start creates three limited users, and Alembic creates the tables. Later
 changes to the `.env` passwords do not affect a database that already exists. To
 start again, run `docker compose down --volumes`, which **deletes all its data**.
 
-If your database is older than the refund tool, add its user once, after adding
-`POSTGRES_REFUNDS_PASSWORD` and `DATABASE_REFUNDS_URL` to `.env`:
+If your database is older than the refund tool or the staff user, add the missing user
+once. First add its `POSTGRES_..._PASSWORD` and `DATABASE_..._URL` lines from
+`.env.example` to `.env`. For the staff user, use `03-staff-role.sql` here:
 
 ```bash
 docker compose up -d --wait

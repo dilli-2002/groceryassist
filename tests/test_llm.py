@@ -79,6 +79,7 @@ def settings(server_url: str, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("DATABASE_URL", URL)
     monkeypatch.setenv("DATABASE_READONLY_URL", URL)
     monkeypatch.setenv("DATABASE_REFUNDS_URL", URL)
+    monkeypatch.setenv("DATABASE_STAFF_URL", URL)
     monkeypatch.setenv("OLLAMA_URL", server_url)
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "0.3")
     FakeOllama.requests.clear()

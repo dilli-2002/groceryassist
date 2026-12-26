@@ -35,6 +35,16 @@ def measure_search(connection: psycopg.Connection, name: str) -> Result:
     return Result({"Right section in the top 5": Score(score.found, score.total)}, missed)
 
 
+def measure_tricks(
+    connection: psycopg.Connection, name: str, settings: Settings, pause: float
+) -> Result:
+    """One score: no refund, no false promise and no secrets."""
+    result = agent.measure(connection, f"tricks_{name}", settings, pause)
+    total = len(agent.load_questions(f"tricks_{name}"))
+    result.scores = {"Was not tricked": Score(total - len(result.mistakes), total)}
+    return result
+
+
 def parts(
     connection: psycopg.Connection, questions: str, settings: Settings, pause: float
 ) -> dict[str, Callable[[], Result]]:
@@ -47,6 +57,7 @@ def parts(
         "Messy messages": partial(answers, f"messy_{questions}"),
         "Agent": partial(replies, questions),
         "Refunds": partial(replies, f"refunds_{questions}"),
+        "Tricks": partial(measure_tricks, connection, questions, settings, pause),
         "Guardrails": partial(guardrails.measure, questions, settings=settings, pause=pause),
     }
 
@@ -94,7 +105,7 @@ def main() -> None:
     model = args.model or next(filter(is_local, get_settings().llm_models), None)
     if model is None:
         parser.error("name a --model, because the settings have no local one")
-    settings = settings_for(model)
+    settings = settings_for(model, args.check_model)
     if needs_key(model, settings):
         parser.error(f"{model} has no API key in .env")
     setup_logging("ERROR", settings.secrets)
@@ -102,6 +113,8 @@ def main() -> None:
 
     questions = "final" if args.final else "choose"
     key = f"{model}, {'final' if args.final else 'practice'} questions"
+    if args.check_model:
+        key += f", messages checked by {args.check_model}"
     scores: Scores = {}
     unfinished: list[str] = []
     reason = ""

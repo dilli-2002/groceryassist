@@ -204,6 +204,10 @@ def connect_for_refunds(settings: Settings) -> psycopg.Connection:
 # Below is for staff. The agent has no way to call it, and its database users could not.
 
 
+def connect_for_staff(settings: Settings) -> psycopg.Connection:
+    return psycopg.connect(str(settings.database_staff_url), connect_timeout=5)
+
+
 @dataclass(frozen=True)
 class WaitingRefund:
     refund_id: int
@@ -247,7 +251,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         commands.add_parser(name).add_argument("refund_id", type=int)
     args = parser.parse_args(argv)
 
-    with psycopg.connect(str(get_settings().database_url), connect_timeout=5) as connection:
+    with connect_for_staff(get_settings()) as connection:
         if args.command == "list":
             for one in waiting_refunds(connection):
                 print(f"{one.refund_id}: ${one.amount}, order {one.order_id}, {one.reason}")

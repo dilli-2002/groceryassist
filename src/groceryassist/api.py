@@ -4,6 +4,7 @@ Run with: uv run uvicorn --factory groceryassist.api:create_app
 Then open http://localhost:8000/docs to try it.
 """
 
+import math
 import secrets
 import threading
 import time
@@ -26,12 +27,17 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from groceryassist.agent import Agent, open_agent
 from groceryassist.config import Settings, get_settings
 from groceryassist.guardrails import hide_personal_details
+from groceryassist.limits import Limiter
 from groceryassist.llm import Message, NoModelAvailableError
 from groceryassist.logs import setup_logging
-from groceryassist.refunds import decide_waiting, waiting_refunds
+from groceryassist.refunds import connect_for_staff, decide_waiting, waiting_refunds
 
 STAFF = "staff"
 SIGN_IN_LASTS = timedelta(hours=1)
+
+# The free AI models allow about 100 requests a day, and one message needs three or more.
+MESSAGES_PER_HOUR = 30
+SIGN_INS_PER_15_MINUTES = 10
 
 
 @dataclass(frozen=True)
@@ -164,6 +170,15 @@ class Token(BaseModel):
 OpenAgent = Callable[[Settings, int], AbstractContextManager[Agent]]
 
 
+def stop_if_too_many(limiter: Limiter, person: str) -> None:
+    if seconds := limiter.wait(person):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Too many requests. Try again in {math.ceil(seconds / 60)} minutes.",
+            headers={"Retry-After": str(seconds)},
+        )
+
+
 def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_agent) -> FastAPI:
     """Tests pass their own settings and agent here."""
     if settings is None:
@@ -171,6 +186,8 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         setup_logging(settings.log_level, settings.secrets)
     sign_in = SignIn(settings)
     conversations = Conversations()
+    messages = Limiter(MESSAGES_PER_HOUR, 60 * 60)
+    sign_ins = Limiter(SIGN_INS_PER_15_MINUTES, 15 * 60)
     app = FastAPI(
         title="GroceryAssist",
         version="1",
@@ -198,7 +215,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Only staff can do this.")
 
     def staff_database() -> Iterator[psycopg.Connection]:
-        with psycopg.connect(str(settings.database_url), connect_timeout=5) as connection:
+        with connect_for_staff(settings) as connection:
             yield connection
 
     @app.exception_handler(psycopg.OperationalError)
@@ -220,8 +237,12 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         return {"status": "ok"}
 
     @app.post("/v1/sign-in")
-    def sign_in_with_password(form: Annotated[OAuth2PasswordRequestForm, Depends()]) -> Token:
+    def sign_in_with_password(
+        form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request
+    ) -> Token:
         """Use a customer's email, or "staff", with the test password from .env."""
+        # By address and not by name, or anyone could lock staff out by guessing.
+        stop_if_too_many(sign_ins, request.client.host if request.client else "unknown")
         token = sign_in.token(form.username, form.password)
         if token is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong name or password.")
@@ -230,6 +251,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
     @app.post("/v1/chat")
     def chat(body: ChatRequest, customer_id: Annotated[int, Depends(customer)]) -> ChatReply:
         """Send a message. Pass the conversation_id back to continue the same chat."""
+        stop_if_too_many(messages, str(customer_id))
         conversation_id = body.conversation_id or str(uuid.uuid4())
         history: list[Message] = []
         if body.conversation_id:
