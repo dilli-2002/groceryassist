@@ -1,19 +1,24 @@
-# GroceryAssist
+# GroceryAssist: Agentic AI Customer Support System
 
-An AI customer support agent for a **fictional** online grocery store.
+A production-style multi-agent AI customer support system: agentic RAG, LangGraph agents with tools, human-in-the-loop approvals, an MCP server, an eval pipeline in CI/CD, and deployment on AWS with Terraform.
 
-**Status:** [the agent](#the-agent) answers questions about policies, orders and
-products, and requests [refunds](#refunds), from the command line or a
-[web API](#the-web-api). Other AI apps can use its lookups through an
-[MCP server](#the-mcp-server). The chat page and the rest are not built yet.
+This describes the finished system, and some parts are still **planned**. The table shows
+what works today. The grocery store is **fictional**.
 
-## Features, built and planned
-
-- Answer policy questions and show the source
-- Check orders, search products and change delivery slots
-- Refund under $50 by the rules; $50 or more needs human approval
-- Predict late deliveries and tag complaints
-- Hand hard cases to a person
+| Feature | Status |
+|---|---|
+| [Policy answers](#answers-with-sources) that name their source (RAG) | Built |
+| [A LangGraph agent](#the-agent) that chooses its tools | Built |
+| [Refunds](#refunds): under $50 by the rules, $50 or more approved by a person | Built |
+| [Web API](#the-web-api) and [MCP server](#the-mcp-server) | Built |
+| AI tests with reported scores, run by hand | Built |
+| Several agents working together | Planned |
+| AI tests that run on every push (CI/CD) | Planned |
+| Deployment on AWS with Terraform | Planned |
+| Chat page | Planned |
+| Changing delivery slots | Planned |
+| Predicting late deliveries and tagging complaints | Planned |
+| Handing hard cases to a person | Planned |
 
 ## Data pipeline
 
