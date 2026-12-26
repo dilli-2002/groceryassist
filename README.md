@@ -8,13 +8,18 @@ products, and requests [refunds](#refunds), from the command line or a
 [MCP server](#the-mcp-server). It also has a [chat page](#the-chat-page)
 and [monitoring](#monitoring).
 
-## Features, built and planned
+![A customer asks a policy question and requests a refund, which waits for a person](docs/images/chat.jpg)
+
+![Staff see the waiting refund and can approve or decline it](docs/images/staff.jpg)
+
+## Features
 
 - Answer policy questions and show the source
-- Check orders, search products and change delivery slots
+- Check orders and search products
 - Refund under $50 by the rules; $50 or more needs human approval
-- Predict late deliveries and tag complaints
-- Hand hard cases to a person
+
+Planned: change delivery slots, predict late deliveries, tag complaints, hand hard cases to
+a person, and run in the cloud. The [changelog](CHANGELOG.md) lists what each version has.
 
 ## Data pipeline
 
@@ -171,8 +176,22 @@ docker compose --profile app up -d --build --wait
 ```
 
 Then open <http://localhost:8000> to chat, or <http://localhost:8000/docs> to try the API.
-The container cannot change its own files, runs as a
-limited user and never gets the database owner's password. The image holds no secrets.
+The container cannot change its own files, runs as a limited user and never gets the database
+owner's password. The image holds no secrets.
+
+To try a refund, load orders up to today first, because customers have 48 hours to ask. This
+replaces the whole fake store:
+
+```bash
+uv run python -m data_pipeline.run --as-of "$(date +%F)"
+```
+
+This shows who can ask for one. Sign in with their email:
+
+```bash
+docker compose exec db psql -U groceryassist -c "SELECT order_id, email, delivered_at
+  FROM orders JOIN customers USING (customer_id) ORDER BY delivered_at DESC NULLS LAST LIMIT 5"
+```
 
 ## The chat page
 
