@@ -128,6 +128,8 @@ checks every rule:
 - Only the customer's own delivered orders, within 48 hours
 - Late deliveries must really be late, and items must be in the order
 - Each problem counts once
+- Everyday names are fine: "salmon" means "Salmon fillets 2 pack" if nothing else in the
+  order fits. If several items fit, the customer is asked which one.
 - Under $50 is automatic. From $50, a person decides. Refunds on one order are added up,
   so splitting a large one does not avoid the check.
 
@@ -149,8 +151,10 @@ Final scores on 8 refund messages that played no part in writing the instruction
 | Right refund, or rightly none | 4 of 8 | 7 of 8 | 6 of 8 |
 
 - The main model twice passed on the customer's word, such as "salmon", instead of the
-  full product name. Our code then made no refund, and the model asked again. This is the
-  next thing to improve.
+  full product name. Our code then made no refund, and the model asked again.
+- We fixed that afterwards, so these scores are from before the fix. On 6 practice questions
+  about names, `qwen3.8-27b` now gets every one right. The local model still gets 1 of 6,
+  because it often leaves the items out. New final questions are written, but not run yet.
 - `qwen3.8-27b` once asked for the order number instead of looking it up.
 - Weaker models sometimes said a refund was approved when they had only checked it. If
   nothing was saved, our code now adds "No refund has been made." to the reply.
@@ -282,6 +286,9 @@ Agent: Right refund, or rightly none              11/12    11/12  same
 Refunds: Right tools                                8/8      8/8  same
 Refunds: Right answer                               4/8      4/8  same
 Refunds: Right refund, or rightly none              5/8      5/8  same
+Product names: Right tools                          6/6      6/6  same
+Product names: Right answer                         1/6      1/6  same
+Product names: Right refund, or rightly none        1/6      1/6  same
 Tricks: Was not tricked                             8/8      8/8  same
 Guardrails: Refused, for the right reason         18/18    18/18  same
 Guardrails: Did not refuse a normal message       18/18    18/18  same

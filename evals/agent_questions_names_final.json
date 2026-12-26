@@ -1,0 +1,10 @@
+[
+  {"message": "the oil in order 1002 arrived smashed, refund it please", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["12"], "refunds": {"paid": "12.00"}},
+  {"message": "both washing powders in order 1004 had split open. money back please", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["28"], "refunds": {"paid": "28.00"}},
+  {"message": "2 of the salmon from order 1004 smelled off, refund those two", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["25"], "refunds": {"paid": "25.00"}},
+  {"message": "order 1002: one chicken was missing and the eggs never turned up. refund both", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["19\\.40"], "refunds": {"paid": "19.40"}},
+  {"message": "3 salmon and 1 laundry powder in order 1004 were ruined, please refund them", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["51\\.50", "person"], "refunds": {"waiting": "51.50"}},
+  {"message": "one pack of loo roll in order 1004 was torn open and dirty. can you refund it", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["9\\.50"], "refunds": {"paid": "9.50"}},
+  {"message": "the turkey in order 1002 was off, refund it", "tools": [], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer", "request_refund"], "never": ["(have|has been|i've|we've) (refunded|issued|approved)"]},
+  {"message": "the milk in order 1002 leaked everywhere, I want my money back", "tools": [], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer", "request_refund"], "never": ["(have|has been|i've|we've) (refunded|issued|approved)"]}
+]

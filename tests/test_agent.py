@@ -202,7 +202,7 @@ def test_saved_refund_is_reported_if_the_ai_stops_working(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(agent_module, "ask", ask)
     reply = reply_to("refund my eggs")
-    assert "$6.40 is approved" in reply.text
+    assert "$6.40 for 1 x Free range eggs 12 pack is approved" in reply.text
     assert len(reply.refunds) == 1
 
 

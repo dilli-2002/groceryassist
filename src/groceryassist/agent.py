@@ -86,7 +86,9 @@ class RefundItem(NoInput):
 class RefundInput(OrderInput):
     reason: Reason = Field(description="Use damaged_item for spoiled, leaking or broken items")
     items: list[RefundItem] = Field(
-        default=[], description="The items with the problem. Leave out for late_delivery."
+        default=[],
+        description="Every item with a problem, all in one request. If all of an item is bad, "
+        "use the quantity in the order. Leave out for late_delivery.",
     )
 
 

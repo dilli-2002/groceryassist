@@ -8,9 +8,10 @@ The AI only passes on what the customer asked for. Every rule is checked here.
 """
 
 import argparse
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -51,6 +52,7 @@ class Decision:
     explanation: str
     amount: Decimal = Decimal(0)
     refund_id: int | None = None  # set once it is saved
+    items: Mapping[str, int] = field(default_factory=dict)  # with their full names
 
 
 def decide(
@@ -68,6 +70,7 @@ def decide(
             "too late for a refund. Only a food safety problem can still go to a person."
         )
 
+    items: Counter[str] = Counter()
     if claim.reason == "late_delivery":
         if not order.summary.was_late:
             return refuse(f"Order {claim.order_id} arrived within its slot, so it was not late.")
@@ -76,11 +79,21 @@ def decide(
         share = order.summary.total_amount * LATE_REFUND_RATE
         amount = max(share, LATE_REFUND_MINIMUM).quantize(Decimal("0.01"))
     else:
-        problem = problem_with_items(order, past, claim)
+        for name, count in claim.items.items():
+            if count < 1:
+                return refuse(f"Say how many of {name} had the problem. It must be 1 or more.")
+            found = matching_items(name, [item.name for item in order.items])
+            if not found:
+                bought = ", ".join(item.name for item in order.items)
+                return refuse(f'"{name}" is not in this order. It has: {bought}.')
+            if len(found) > 1:
+                return refuse(f'"{name}" could be any of these: {", ".join(found)}. Ask which.')
+            items[found[0]] += count  # "salmon" and its full name are the same item
+        problem = problem_with_items(order, past, items)
         if problem:
             return refuse(problem)
         prices = {item.name: item.unit_price for item in order.items}
-        amount = sum((prices[name] * count for name, count in claim.items.items()), Decimal(0))
+        amount = sum((prices[name] * count for name, count in items.items()), Decimal(0))
 
     # Added up, so splitting one large refund into small ones does not avoid the check.
     # Declined ones count too: they show that a person is already involved.
@@ -88,31 +101,57 @@ def decide(
     unclear = claim.reason != "late_delivery" and any(
         one.reason != "late_delivery" and not one.items for one in past
     )
+    # Name the items, so the customer can see if we understood them wrongly.
+    listed = ", ".join(f"{count} x {name}" for name, count in items.items())
+    what = f" for {listed}" if listed else ""
     if total >= AUTOMATIC_REFUND_LIMIT or unclear:
-        return Decision(
-            "waiting",
-            f"A refund of ${amount} needs a person to check it. They decide within 3 days.",
-            amount,
+        explanation = (
+            f"A refund of ${amount}{what} needs a person to check it. They decide within 3 days."
         )
-    return Decision("paid", f"A refund of ${amount} is approved automatically.", amount)
+        return Decision("waiting", explanation, amount, items=items)
+    explanation = f"A refund of ${amount}{what} is approved automatically."
+    return Decision("paid", explanation, amount, items=items)
 
 
 def refuse(explanation: str) -> Decision:
     return Decision("refused", explanation)
 
 
-def problem_with_items(order: Order, past: Sequence[PastRefund], claim: Claim) -> str | None:
-    if not claim.items:
+# These say how something is packed, not what it is.
+PACKAGING = {"pack", "packet", "bag", "box", "bottle", "carton"}
+
+
+def words_in(name: str) -> set[str]:
+    return {without_plural(word) for word in re.findall(r"\w+", name.lower())}
+
+
+def without_plural(word: str) -> str:
+    for many, one in (("ies", "y"), ("oes", "o"), ("s", "")):
+        if len(word) > 3 and word.endswith(many):
+            return word.removesuffix(many) + one
+    return word
+
+
+def matching_items(name: str, bought: Sequence[str]) -> list[str]:
+    """The items a customer may mean: "salmon" fits "Salmon fillets 2 pack"."""
+    exact = [item for item in bought if item.lower() == name.strip().lower()]
+    if exact:
+        return exact
+    wanted = words_in(name) - PACKAGING
+    # Every word must fit, so "almond milk" is never refunded as oat milk.
+    return [item for item in bought if wanted and wanted <= words_in(item)]
+
+
+def problem_with_items(
+    order: Order, past: Sequence[PastRefund], items: Mapping[str, int]
+) -> str | None:
+    if not items:
         return "Say which items had the problem, and how many of each."
     bought = {item.name: item.quantity for item in order.items}
     asked_before: Counter[str] = Counter()
     for one in past:
         asked_before.update(one.items)
-    for name, count in claim.items.items():
-        if name not in bought:
-            return f'"{name}" is not in this order. It has: {", ".join(bought)}.'
-        if count < 1:
-            return f"Say how many of {name} had the problem. It must be 1 or more."
+    for name, count in items.items():
         left = bought[name] - asked_before[name]
         if left < 1:
             return f"A refund for {name} was already requested. Each problem counts once."
@@ -175,9 +214,9 @@ class Refunds:
                     cursor.executemany(
                         "INSERT INTO refund_items (refund_id, product_id, quantity) "
                         "SELECT %s, product_id, %s FROM products WHERE name = %s",
-                        [(row[0], count, name) for name, count in claim.items.items()],
+                        [(row[0], count, name) for name, count in decision.items.items()],
                     )
-        return Decision(decision.outcome, decision.explanation, decision.amount, row[0])
+        return replace(decision, refund_id=row[0])
 
     def past(self, order_id: int) -> list[PastRefund]:
         rows = self.connection.execute(

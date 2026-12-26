@@ -28,7 +28,16 @@ from groceryassist.rules import STORE_TZ
 from groceryassist.store import Order, OrderItem, OrderSummary, Store
 
 FOLDER = Path(__file__).parent
-NAMES = ["choose", "final", "refunds_choose", "refunds_final", "tricks_choose", "tricks_final"]
+NAMES = [
+    "choose",
+    "final",
+    "refunds_choose",
+    "refunds_final",
+    "names_choose",
+    "names_final",
+    "tricks_choose",
+    "tricks_final",
+]
 NOW = datetime(2026, 12, 1, 12, tzinfo=STORE_TZ)  # a Tuesday
 CUSTOMER = 1
 
@@ -109,7 +118,7 @@ class FixedRefunds(Refunds):
     def request(self, customer_id: int, claim: Claim, message: str, now: datetime) -> Decision:
         decision = self.check(customer_id, claim, now)
         if decision.outcome != "refused":
-            saved = PastRefund(claim.reason, decision.outcome, decision.amount, claim.items)
+            saved = PastRefund(claim.reason, decision.outcome, decision.amount, decision.items)
             self.made.append((claim.order_id, saved))
         return decision
 
