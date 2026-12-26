@@ -6,12 +6,14 @@ import psycopg
 import pytest
 from alembic import command
 from psycopg.conninfo import make_conninfo
+from pydantic import PostgresDsn
 
 from data_pipeline.generate import Dataset, generate, to_tables
 from data_pipeline.generate import Order as SourceOrder
+from groceryassist import store as store_module
 from groceryassist.config import Settings
 from groceryassist.rules import STORE_TZ
-from groceryassist.store import OrderSummary, Store
+from groceryassist.store import OrderSummary, Store, describe
 from tests.database import alembic_config, insert, temporary_database
 
 TEST_DATABASE = "groceryassist_test_store"
@@ -141,3 +143,30 @@ def test_similar_spellings(store: Store, words: str, names: list[str]) -> None:
 def test_number_of_products_is_limited(store: Store) -> None:
     assert len(store.find_products("pantry")) == 5
     assert len(store.find_products("pantry", limit=2)) == 2
+
+
+@pytest.mark.integration
+def test_command_line(
+    store: Store,
+    data: Dataset,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    here = str(Settings().database_readonly_url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}"
+    settings = Settings().model_copy(update={"database_readonly_url": PostgresDsn(here)})
+    monkeypatch.setattr(store_module, "get_settings", lambda: settings)
+
+    def run(*words: str) -> list[str]:
+        store_module.main(words)
+        return capsys.readouterr().out.splitlines()
+
+    customer = data.orders[0].customer_id
+    orders = store.recent_orders(customer)
+    assert run("orders", f"--customer={customer}") == [describe(one) for one in orders]
+    number = orders[0].order_id
+    order = store.order(customer, number)
+    assert order
+    assert len(run("orders", f"--customer={customer}", f"--order={number}")) == 1 + len(order.items)
+    other = customer % 20 + 1
+    assert run("orders", f"--customer={other}", f"--order={number}") == ["Nothing found."]
+    assert run("products", "milk")[0].count("$") == 1

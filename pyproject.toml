@@ -47,11 +47,23 @@ dev = [
     "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.8",
 ]
 
 [tool.uv]
 default-groups = ["dev", "dbt"]
+
+[tool.coverage.run]
+source = ["groceryassist", "data_pipeline"]
+branch = true
+patch = ["subprocess"]  # some tests run our commands as separate programs
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95  # percent
+skip_covered = true
+exclude_also = ['if __name__ == "__main__":', "if TYPE_CHECKING:"]
 
 [tool.ruff]
 line-length = 100

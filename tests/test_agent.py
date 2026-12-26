@@ -5,6 +5,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal
+from functools import partial
 from typing import Any, cast
 
 import psycopg
@@ -405,3 +406,43 @@ def test_fixed_orders_match_the_expected_answers() -> None:
     assert (late.summary.was_late, late.summary.total_amount) == (True, Decimal("44.40"))
     assert (early.summary.was_late, early.summary.total_amount) == (False, Decimal("21.30"))
     assert (big.summary.was_late, big.summary.total_amount) == (False, Decimal("84.50"))
+
+
+def test_command_line_shows_the_source_and_refund(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @contextmanager
+    def open_agent(_: object, customer: int) -> Iterator[Agent]:
+        agent = make_agent(customer)
+        monkeypatch.setattr(agent, "reply", partial(agent.reply, now=NOW))
+        yield agent
+
+    monkeypatch.setattr(agent_module, "open_agent", open_agent)
+    monkeypatch.setattr(agent_module, "setup_logging", lambda *_: None)
+    late = ("policy_answer", {"question": "late orders?"})
+    Script(monkeypatch, [late, ("request_refund", refund(1002, eggs=1))], "You get $6.40.")
+    agent_module.main(["--customer", str(CUSTOMER), "refund an egg pack"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["You get $6.40.", f"Source: {LATE.title}"]
+    assert lines[2].endswith(": $6.40, paid")
+    assert lines[3] == "(tools: policy_answer, request_refund; model: fake)"
+
+    def no_model(*_: object, **__: object) -> Answer:
+        raise NoModelAvailableError("groq: RateLimitError")
+
+    monkeypatch.setattr(agent_module, "ask", no_model)
+    with pytest.raises(SystemExit, match="No model could answer. groq: RateLimitError"):
+        agent_module.main(["--customer", str(CUSTOMER), "hi"])
+
+
+def test_agent_carries_on_when_the_policies_cannot_be_searched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_model(_: str) -> PolicyAnswer:
+        raise NoModelAvailableError("busy")
+
+    script = Script(monkeypatch, [("policy_answer", {"question": "late?"})], "Try again soon.")
+    store = FakeStore(NO_DATABASE)
+    reply = Agent(store, FixedRefunds(store), CUSTOMER, no_model).reply("late?", NOW)
+    assert (reply.text, reply.sources) == ("Try again soon.", ())
+    assert script.results() == ["The policies cannot be searched right now."]

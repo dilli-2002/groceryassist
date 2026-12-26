@@ -1,5 +1,6 @@
 """Runs the dbt project, then compares its numbers with the same sums done in Python."""
 
+import subprocess
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from datetime import date
@@ -86,3 +87,24 @@ def test_summaries_match_python(
     for _, delivered, late, refunded, _, late_rate, refund_rate in rows:
         assert float(late_rate) == pytest.approx(late / delivered, abs=0.0001)
         assert float(refund_rate) == pytest.approx(refunded / delivered, abs=0.0001)
+
+
+@pytest.mark.parametrize(("code", "stops"), [(0, False), (1, True)])
+def test_pipeline_stops_if_dbt_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    code: int,
+    stops: bool,
+) -> None:
+    done = subprocess.CompletedProcess(
+        [], code, "a table is wrong\nDone. PASS=1 WARN=1 ERROR=0", ""
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: done)
+    caplog.set_level("INFO")
+    if stops:
+        with pytest.raises(SystemExit, match="dbt failed"):
+            summaries.main()
+    else:
+        summaries.main()
+    # The log says what went wrong, also for a warning.
+    assert "a table is wrong" in caplog.records[-1].details["dbt_output"]  # type: ignore[attr-defined]

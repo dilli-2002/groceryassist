@@ -25,3 +25,9 @@ One entry per session, in my own words.
 - TODO(human): Why does code decide refunds, and not the AI?
 - TODO(human): Why does the customer number come from the sign-in, and not the message?
 - TODO(human): Why can the MCP server check a refund but not request one?
+
+## 2026-12-26: Phase 4, quality and safety
+
+- TODO(human): Why do we keep final questions that we never use while improving the agent?
+- TODO(human): If someone tricks the AI, what still protects other customers and the money?
+- TODO(human): Why does 99% test coverage not prove that the code is right?
