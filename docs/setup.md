@@ -96,7 +96,7 @@ uv run pre-commit install
 cp .env.example .env
 ```
 
-Then change the three database passwords in `.env`. Git ignores that file.
+Then change the four database passwords in `.env`. Git ignores that file.
 
 **Check:** `uv run pytest -m "not integration"` and
 `uv run pre-commit run --all-files` pass.

@@ -1,6 +1,6 @@
 [project]
 name = "groceryassist"
-version = "0.0.0"
+version = "0.1.0"
 description = "AI customer support agent for a fictional online grocery store"
 readme = "README.md"
 license = "MIT"
