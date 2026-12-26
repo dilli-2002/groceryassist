@@ -8,7 +8,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +31,8 @@ litellm.suppress_debug_info = True  # it prints help text to the screen on error
 logger = logging.getLogger("groceryassist.llm")
 
 Message = dict[str, Any]
+# Gets the answer piece by piece. None means: forget the pieces so far.
+OnText = Callable[[str | None], None]
 
 
 @dataclass(frozen=True)
@@ -61,11 +63,13 @@ def ask(
     settings: Settings | None = None,
     answer_format: type[BaseModel] | None = None,
     tools: Sequence[dict[str, Any]] = (),
+    on_text: OnText | None = None,
 ) -> Answer:
     """Try each model in the order given by the settings.
 
     With an answer_format, the text is JSON that is known to match it.
     With tools, the model may ask for tool calls instead of answering.
+    With on_text, the caller also sees the text while the model writes it.
     """
     settings = settings or get_settings()
     problems = []
@@ -74,10 +78,12 @@ def ask(
             problems.append(f"{model}: no API key")
             continue
         try:
-            answer = ask_model(model, messages, settings, answer_format, tools)
+            answer = ask_model(model, messages, settings, answer_format, tools, on_text)
         # LiteLLM turns every provider's errors into these, including time limits.
         except (OpenAIError, UnusableAnswerError) as error:
             problems.append(f"{model}: {type(error).__name__}")
+            if on_text:
+                on_text(None)  # it may have failed halfway
             logger.warning("model failed", extra={"details": {"model": model, "error": str(error)}})
             continue
         logger.info(
@@ -106,6 +112,7 @@ def ask_model(
     settings: Settings,
     answer_format: type[BaseModel] | None = None,
     tools: Sequence[dict[str, Any]] = (),
+    on_text: OnText | None = None,
 ) -> Answer:
     options: dict[str, object] = {}
     if answer_format:
@@ -119,6 +126,10 @@ def ask_model(
         options["temperature"] = 0  # the steadiest answers, but they can still vary a little
         options["keep_alive"] = "30m"  # loading the model again takes 10 seconds or more
 
+    if on_text:
+        options["stream"] = True
+        options["stream_options"] = {"include_usage": True}
+
     started = time.perf_counter()
     response = litellm.completion(
         model=model,
@@ -127,6 +138,8 @@ def ask_model(
         max_retries=0,  # trying the next model is quicker than repeating this one
         **options,
     )
+    if on_text:
+        response = join_pieces(response, on_text)
     message = response.choices[0].message
     text = message.content or ""
     tool_calls = tuple(
@@ -149,6 +162,19 @@ def ask_model(
         seconds=round(time.perf_counter() - started, 2),
         tool_calls=tool_calls,
     )
+
+
+def join_pieces(pieces: Iterable[Any], on_text: OnText) -> Any:
+    """Pass on the text while it arrives, then return the same as without streaming."""
+    kept = []
+    for piece in pieces:
+        kept.append(piece)
+        if piece.choices and (text := piece.choices[0].delta.content):
+            on_text(text)
+    response = litellm.stream_chunk_builder(kept)
+    if response is None:
+        raise UnusableAnswerError("empty answer")
+    return response
 
 
 def is_local(model: str) -> bool:

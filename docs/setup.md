@@ -281,3 +281,28 @@ Without `--profile app`, `docker compose` starts only the database, as before. I
 all your sign-ins can seem to come from one address, so they share one limit.
 
 **Check:** <http://localhost:8000/v1/health> shows `{"status":"ok"}`.
+
+The chat page is at <http://localhost:8000>.
+
+## 16. Change the chat page
+
+Only needed to work on the page itself: Docker builds it for you. Install
+[Node 24](https://nodejs.org/en/download), start the API as in step 13, and in a second
+terminal:
+
+```bash
+cd web
+npm ci
+npm run dev
+```
+
+Open the address it prints. The page updates while you edit. Before you commit:
+
+```bash
+npm run check
+npm test
+```
+
+If you run the API without Docker, `npm run build` makes it serve the page as well.
+
+**Check:** `npm test` passes.

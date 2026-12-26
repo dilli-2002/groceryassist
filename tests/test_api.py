@@ -1,9 +1,11 @@
 """Uses a made-up agent, so no AI requests are spent."""
 
+import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 
 import jwt
@@ -14,7 +16,8 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from pydantic import PostgresDsn, SecretStr
 
-from groceryassist.agent import Agent, AgentReply
+from groceryassist import api
+from groceryassist.agent import Agent, AgentReply, OnProgress, Progress
 from groceryassist.api import (
     MESSAGES_PER_HOUR,
     SIGN_IN_LASTS,
@@ -42,10 +45,17 @@ class FakeAgent:
     def __init__(self, customer_id: int) -> None:
         self.customer_id = customer_id
 
-    def reply(self, message: str, history: Sequence[Message]) -> AgentReply:
+    def reply(
+        self, message: str, history: Sequence[Message], on_progress: OnProgress | None = None
+    ) -> AgentReply:
         self.asked.append((self.customer_id, message, list(history)))
         if message == "busy":
             raise NoModelAvailableError("groq: secret details")
+        if message == "crash":
+            raise ValueError("secret details")
+        if on_progress:
+            on_progress(Progress("tool", "my_orders"))
+            on_progress(Progress("text", "You\nsaid"))
         made = (Decision("paid", "", Decimal("6.40"), 1000001),) if "refund" in message else ()
         return AgentReply(f"You said {message}", (), ("Refunds: Rule",), ("fake",), made)
 
@@ -165,6 +175,63 @@ def test_busy_ai_gives_a_clear_error(client: TestClient) -> None:
     response = client.post("/v1/chat", json={"message": "busy"}, headers=ONE)
     assert response.status_code == 503
     assert "secret" not in response.text
+
+
+def stream(
+    client: TestClient, message: str, headers: dict[str, str] = ONE
+) -> list[tuple[str, dict[str, Any]]]:
+    response = client.post("/v1/chat/stream", json={"message": message}, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    parts = [one.split("\n") for one in response.text.strip().split("\n\n")]
+    return [
+        (name.removeprefix("event: "), json.loads(data.removeprefix("data: ")))
+        for name, data in parts
+    ]
+
+
+def test_stream_shows_progress_then_the_full_reply(client: TestClient) -> None:
+    *progress, (last, reply) = stream(client, "refund my eggs")
+    assert progress == [("tool", {"value": "my_orders"}), ("text", {"value": "You\nsaid"})]
+    assert last == "done"
+    assert reply["reply"] == "You said refund my eggs"
+    assert reply["refunds"] == [{"refund_id": 1000001, "amount": "6.40", "status": "paid"}]
+    # The normal way continues the same chat.
+    again = {"message": "hi", "conversation_id": reply["conversation_id"]}
+    assert client.post("/v1/chat", json=again, headers=ONE).status_code == 200
+    assert FakeAgent.asked[1][2][0]["content"] == "refund my eggs"
+
+
+@pytest.mark.parametrize(("message", "detail"), [("busy", "busy"), ("crash", "went wrong")])
+def test_stream_errors_are_clear_and_safe(client: TestClient, message: str, detail: str) -> None:
+    [(name, data)] = stream(client, message)
+    assert name == "error"
+    assert detail in data["detail"]
+    assert "secret" not in str(data)
+
+
+def test_stream_has_the_same_checks(client: TestClient) -> None:
+    path, hello = "/v1/chat/stream", {"message": "hi"}
+    assert client.post(path, json=hello).status_code == 401
+    assert client.post(path, json=hello, headers=STAFF).status_code == 403
+    assert client.post(path, json={"message": " "}, headers=ONE).status_code == 422
+    unknown = {**hello, "conversation_id": "made-up"}
+    assert client.post(path, json=unknown, headers=ONE).status_code == 404
+    # Both ways share one limit. The unknown chat above counted too.
+    for _ in range(MESSAGES_PER_HOUR - 1):
+        assert client.post("/v1/chat", json=hello, headers=ONE).status_code == 200
+    assert client.post(path, json=hello, headers=ONE).status_code == 429
+
+
+def test_page_is_served_with_safe_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "index.html").write_text("<p>chat</p>")
+    monkeypatch.setattr(api, "PAGE", tmp_path)
+    client = TestClient(create_app(make_settings(), open_fake_agent))
+    page = client.get("/")
+    assert page.text == "<p>chat</p>"
+    assert "script-src 'self'" in page.headers["Content-Security-Policy"]
+    assert client.get("/../pyproject.toml").status_code == 404
+    assert client.get("/docs").status_code == 200  # the API still comes first
 
 
 def test_too_many_messages(client: TestClient) -> None:

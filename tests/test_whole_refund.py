@@ -63,6 +63,7 @@ def made_up_model(
     settings: Settings,
     answer_format: object = None,
     tools: object = (),
+    on_text: object = None,
 ) -> Answer:
     """Asks for a tool, then repeats what the tool said, so the replies hold real facts."""
     if answer_format:  # the check before the agent

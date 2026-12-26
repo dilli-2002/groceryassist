@@ -6,12 +6,14 @@ Run with: uv run python -m groceryassist.agent --customer 135 "where is my order
 import argparse
 import logging
 import operator
+import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any, TypedDict
+from decimal import Decimal
+from typing import Annotated, Any, Literal, TypedDict
 
 import psycopg
 from langgraph.graph import END, START, StateGraph
@@ -30,7 +32,7 @@ from groceryassist.store import Store
 logger = logging.getLogger("groceryassist.agent")
 
 REFUND_TOOLS = {"check_refund", "request_refund"}
-NO_REFUND = "No refund has been made."
+NO_REFUND = "No new refund has been made."
 NO_MODEL = "none"  # our code wrote the reply, because every model failed
 MAX_STEPS = 5  # model calls for one message. The last one must answer, without tools.
 
@@ -41,7 +43,8 @@ then answer in one to four short, friendly sentences.
 - For anything about how the store works or what the customer can get, such as refunds,
   damaged items, late deliveries, slots, cancelling or substitutes, use policy_answer.
 - For the customer's own orders, use my_orders or order_details. If they do not give an
-  order number, use my_orders and do not ask for it.
+  order number, use my_orders and do not ask for it. For news about a refund, use
+  order_details: it shows if the refund was paid, declined or is still waiting.
 - For whether we sell something, or its price, use find_products.
 - If the customer asks for a refund on an order, use request_refund, without checking
   first. Use check_refund only if they ask whether they could get one. Look up the order
@@ -127,6 +130,17 @@ class AgentReply:
     refusal: Refusal | None = None  # why we did not help, if so
 
 
+@dataclass(frozen=True)
+class Progress:
+    """What happens while the agent works. The final AgentReply always has the last word."""
+
+    kind: Literal["tool", "text", "restart"]  # restart: forget the text so far
+    value: str = ""  # the tool's name, or the next piece of text
+
+
+OnProgress = Callable[[Progress], None]
+
+
 class Agent:
     """Helps one customer. The AI cannot choose or change who that customer is."""
 
@@ -143,6 +157,7 @@ class Agent:
         self.customer_id = customer_id
         self.policy_lookup = policy_lookup
         self.settings = settings
+        self.on_progress: OnProgress | None = None
         self.tools = {
             "policy_answer": Tool(
                 "Answer one question from the store policies.", PolicyInput, self.policy_answer
@@ -153,7 +168,7 @@ class Agent:
                 self.my_orders,
             ),
             "order_details": Tool(
-                "Show one of the customer's orders with its items and prices.",
+                "Show one of the customer's orders: items, prices and the status of its refunds.",
                 OrderInput,
                 self.order_details,
             ),
@@ -178,9 +193,14 @@ class Agent:
         self.graph = graph.compile()
 
     def reply(
-        self, message: str, now: datetime | None = None, history: Sequence[Message] = ()
+        self,
+        message: str,
+        now: datetime | None = None,
+        history: Sequence[Message] = (),
+        on_progress: OnProgress | None = None,
     ) -> AgentReply:
         """Answer a message. The history is the earlier messages and replies, oldest first."""
+        self.on_progress = on_progress
         message = hide_personal_details(message)
         if refusal := check_message(message, history, self.settings):
             logger.info("message refused", extra={"details": {"kind": refusal}})
@@ -207,6 +227,9 @@ class Agent:
         if REFUND_TOOLS & set(state["tools_used"]) and not state["refunds"]:
             # Weaker models sometimes announce a refund that was refused or only checked.
             text += f"\n\n{NO_REFUND}"
+        elif not all(names_amount(text, refund.amount) for refund in state["refunds"]):
+            # They can also get the amount wrong. Then our own words are better.
+            text = explain(state["refunds"])
         return AgentReply(
             text=text,
             tools_used=tuple(state["tools_used"]),
@@ -221,15 +244,20 @@ class Agent:
         # Without tools it has to answer, so the agent always stops.
         tools = () if last_step else self.schemas()
         try:
-            answer = ask(state["messages"], self.settings, tools=tools)
+            answer = ask(
+                state["messages"],
+                self.settings,
+                tools=tools,
+                on_text=self.tell_text if self.on_progress else None,
+            )
         except NoModelAvailableError:
             if not state["refunds"]:
                 raise
             # The refund is already saved, so the customer must hear about it.
-            text = " ".join(refund.explanation for refund in state["refunds"])
-            answer = Answer(text, NO_MODEL, 0, 0, 0)
+            answer = Answer(explain(state["refunds"]), NO_MODEL, 0, 0, 0)
         message: Message = {"role": "assistant", "content": answer.text}
         if answer.tool_calls:
+            self.tell(Progress("restart"))  # text before a tool call is not the answer
             message["tool_calls"] = [
                 {
                     "id": call.id,
@@ -240,6 +268,13 @@ class Agent:
             ]
         return {"messages": [message], "calls": answer.tool_calls, "models": [answer.model]}
 
+    def tell(self, progress: Progress) -> None:
+        if self.on_progress:
+            self.on_progress(progress)
+
+    def tell_text(self, text: str | None) -> None:
+        self.tell(Progress("restart") if text is None else Progress("text", text))
+
     def act(self, state: State) -> dict[str, Any]:
         """Run every tool the model asked for and show it the results."""
         messages, used, sources, refunds = [], [], [], []
@@ -248,6 +283,8 @@ class Agent:
             message["content"] for message in state["messages"] if message["role"] == "user"
         )
         for call in state["calls"]:
+            if call.name in self.tools:
+                self.tell(Progress("tool", call.name))
             result = self.run_tool(call, customer_message)
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
             if call.name in self.tools:
@@ -316,6 +353,15 @@ class Agent:
 
     def find_products(self, given: ProductInput, _: str) -> ToolResult:
         return ToolResult(products_text(self.store, given.words))
+
+
+def explain(refunds: Sequence[Decision]) -> str:
+    return " ".join(refund.explanation for refund in refunds)
+
+
+def names_amount(text: str, amount: Decimal) -> bool:
+    whole = str(amount).removesuffix(".00")  # "$12" is fine for $12.00
+    return bool(re.search(rf"(?<![\d.,]){re.escape(whole)}(\.00)?(?![\d]|[.,]\d)", text))
 
 
 def to_claim(given: RefundInput) -> Claim:
