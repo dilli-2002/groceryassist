@@ -41,7 +41,11 @@ def add_model_options(parser: argparse.ArgumentParser) -> None:
 
 def settings_for(model: str | None) -> Settings:
     settings = get_settings()
-    return settings.model_copy(update={"llm_models": [model]}) if model else settings
+    return (
+        settings.model_copy(update={"llm_models": [model], "llm_check_models": [model]})
+        if model
+        else settings
+    )
 
 
 def keep_trying[T](ask: Callable[[], T]) -> T:

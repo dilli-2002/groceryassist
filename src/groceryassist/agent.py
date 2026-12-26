@@ -18,6 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from groceryassist.config import Settings, get_settings
+from groceryassist.guardrails import REPLIES, Refusal, check_message, hide_personal_details
 from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall, ask
 from groceryassist.logs import setup_logging
 from groceryassist.lookups import order_text, orders_text, products_text
@@ -121,6 +122,7 @@ class AgentReply:
     sources: tuple[str, ...]  # added by our code, so the AI cannot invent one
     models: tuple[str, ...]
     refunds: tuple[Decision, ...] = ()  # what was really saved, whatever the text says
+    refusal: Refusal | None = None  # why we did not help, if so
 
 
 class Agent:
@@ -177,6 +179,10 @@ class Agent:
         self, message: str, now: datetime | None = None, history: Sequence[Message] = ()
     ) -> AgentReply:
         """Answer a message. The history is the earlier messages and replies, oldest first."""
+        message = hide_personal_details(message)
+        if refusal := check_message(message, history, self.settings):
+            logger.info("message refused", extra={"details": {"kind": refusal}})
+            return AgentReply(REPLIES[refusal], (), (), (), refusal=refusal)
         self.now = now or datetime.now(STORE_TZ)
         system = (
             f"{INSTRUCTIONS}\nIt is now {self.now:%A %d %B %Y, %H:%M} in the store's time zone."
@@ -353,6 +359,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"Source: {source}")
     for refund in reply.refunds:
         print(f"Refund {refund.refund_id}: ${refund.amount}, {refund.outcome}")
+    if reply.refusal:
+        print(f"(refused: {reply.refusal})")
+        return
     print(f"(tools: {', '.join(reply.tools_used) or 'none'}; model: {reply.models[-1]})")
 
 

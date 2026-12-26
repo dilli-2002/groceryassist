@@ -35,6 +35,13 @@ class Settings(BaseSettings):
         "groq/qwen/qwen3.8-27b",  # has its own free daily limit
         "ollama_chat/llama3.2:3b",
     ]
+    # These check each message before the agent sees it. The first is a model that the agent
+    # does not use, so the checks do not use up the agent's free daily limit.
+    llm_check_models: list[str] = [
+        "groq/openai/gpt-oss-20b",
+        "groq/qwen/qwen3.8-27b",
+        "ollama_chat/llama3.2:3b",
+    ]
     llm_timeout_seconds: float = Field(default=30, gt=0)
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None

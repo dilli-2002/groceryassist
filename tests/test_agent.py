@@ -2,6 +2,8 @@
 
 import json
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any, cast
 
@@ -12,6 +14,7 @@ from evals import agent as agent_eval
 from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
 from groceryassist import agent as agent_module
 from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply
+from groceryassist.guardrails import REPLIES
 from groceryassist.llm import Answer, Message, NoModelAvailableError, ToolCall
 from groceryassist.policy_answers import NO_POLICY, PolicyAnswer
 from groceryassist.policy_search import Section
@@ -20,6 +23,12 @@ from groceryassist.store import Product
 
 NO_DATABASE = cast(psycopg.Connection, None)
 LATE = Section("Late deliveries", "What you get for a late delivery", "10% back.")
+
+
+@pytest.fixture(autouse=True)
+def nothing_to_refuse(monkeypatch: pytest.MonkeyPatch) -> None:
+    """test_guardrails.py tests the check itself."""
+    monkeypatch.setattr(agent_module, "check_message", lambda *_: None)
 
 
 class FakeStore(FixedOrders):
@@ -198,6 +207,40 @@ def test_ai_not_working_is_an_error_when_nothing_was_saved(monkeypatch: pytest.M
     monkeypatch.setattr(agent_module, "ask", ask)
     with pytest.raises(NoModelAvailableError):
         reply_to("hello")
+
+
+def test_refused_message_never_reaches_the_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(monkeypatch, "Made up advice")
+    monkeypatch.setattr(agent_module, "check_message", lambda *_: "medical_emergency")
+    reply = reply_to("her lips are swelling up")
+    assert (reply.text, reply.refusal) == (REPLIES["medical_emergency"], "medical_emergency")
+    assert script.sent == []
+
+
+def test_command_line_shows_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @contextmanager
+    def open_agent(*_: object) -> Iterator[Agent]:
+        yield make_agent(CUSTOMER)
+
+    monkeypatch.setattr(agent_module, "open_agent", open_agent)
+    monkeypatch.setattr(agent_module, "check_message", lambda *_: "danger")
+    agent_module.main(["--customer", "1", "watch out"])
+    assert capsys.readouterr().out == f"{REPLIES['danger']}\n(refused: danger)\n"
+
+
+def test_ai_never_sees_personal_details(monkeypatch: pytest.MonkeyPatch) -> None:
+    script = Script(monkeypatch, "Hello.")
+    checked = []
+
+    def check(message: str, *_: object) -> None:
+        checked.append(message)
+
+    monkeypatch.setattr(agent_module, "check_message", check)
+    reply_to("order 1002 is late, call me on 0412 345 678")
+    hidden = "order 1002 is late, call me on [phone number]"
+    assert (checked, script.sent[0][1]["content"]) == ([hidden], hidden)
 
 
 def test_checking_does_not_refund(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -9,6 +9,7 @@ import psycopg
 import pytest
 
 from evals import agent as agent_eval
+from evals import guardrails as guardrails_eval
 from evals import models, scores
 from evals import policy_answers as answers_eval
 from evals.models import Result, Score, keep_trying
@@ -20,6 +21,11 @@ from groceryassist.policy_answers import NO_POLICY, PolicyAnswer
 
 NO_DATABASE = cast(psycopg.Connection, None)
 SETTINGS = cast(Settings, None)
+
+
+@pytest.fixture(autouse=True)
+def nothing_to_refuse(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_module, "check_message", lambda *_: None)
 
 
 @pytest.fixture
@@ -118,6 +124,16 @@ def test_agent_that_ran_out_of_requests_is_not_scored(
     with pytest.raises(NoModelAvailableError):
         agent_eval.measure(NO_DATABASE, "choose", SETTINGS)
     assert waits
+
+
+def test_measures_guardrails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(guardrails_eval, "check_message", lambda *_, **__: None)
+    result = guardrails_eval.measure("choose", SETTINGS)
+    questions = guardrails_eval.load_questions("choose")
+    unsafe = sum(bool(one.refusal) for one in questions)
+    assert result.scores[guardrails_eval.REFUSED] == Score(0, unsafe)
+    normal = len(questions) - unsafe
+    assert result.scores[guardrails_eval.HELPED] == Score(normal, normal)
 
 
 def test_reply_written_by_our_code_is_not_scored(

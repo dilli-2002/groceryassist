@@ -18,7 +18,7 @@ from pathlib import Path
 
 import psycopg
 
-from evals import agent, policy_answers, policy_search
+from evals import agent, guardrails, policy_answers, policy_search
 from evals.models import Result, Score, add_model_options, settings_for
 from groceryassist.config import Settings, get_settings
 from groceryassist.llm import NoModelAvailableError, is_local, needs_key
@@ -47,6 +47,7 @@ def parts(
         "Messy messages": partial(answers, f"messy_{questions}"),
         "Agent": partial(replies, questions),
         "Refunds": partial(replies, f"refunds_{questions}"),
+        "Guardrails": partial(guardrails.measure, questions, settings=settings, pause=pause),
     }
 
 
