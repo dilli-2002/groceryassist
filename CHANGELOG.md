@@ -31,5 +31,6 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - A web API for chats that remember earlier messages, and for staff to decide refunds
 - An MCP server that shares read-only lookups with other AI apps
 - Guardrails that hide personal details and refuse unsafe or off-topic messages
+- Limits on messages and sign-in attempts, and a limited database user for staff
 - One command that scores every AI test and compares it with the last saved scores
 - A second Groq model as a backup, with its own free daily limit

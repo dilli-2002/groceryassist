@@ -140,6 +140,13 @@ def connect_as_tool() -> psycopg.Connection:
 
 
 @pytest.fixture
+def staff(owner: psycopg.Connection) -> Iterator[psycopg.Connection]:
+    conninfo = make_conninfo(str(Settings().database_staff_url), dbname=TEST_DATABASE)
+    with psycopg.connect(conninfo) as connection:
+        yield connection
+
+
+@pytest.fixture
 def refunds(owner: psycopg.Connection) -> Iterator[Refunds]:
     with connect_as_tool() as connection:
         yield Refunds(connection)
@@ -177,20 +184,24 @@ def test_refused_refund_saves_nothing(owner: psycopg.Connection, refunds: Refund
 @pytest.mark.integration
 @pytest.mark.parametrize(("approve", "status"), [(True, "paid"), (False, "declined")])
 def test_large_refund_waits_for_a_person(
-    owner: psycopg.Connection, refunds: Refunds, approve: bool, status: str
+    owner: psycopg.Connection,
+    staff: psycopg.Connection,
+    refunds: Refunds,
+    approve: bool,
+    status: str,
 ) -> None:
     refund_id = refunds.request(CUSTOMER, damaged(Salmon=4), "All off", SOON).refund_id
     assert refund_id
     assert saved(owner)[0][:2] == ("waiting", None)
-    [waiting] = waiting_refunds(owner)
+    [waiting] = waiting_refunds(staff)
     assert (waiting.refund_id, waiting.message) == (refund_id, "All off")
     assert waiting.amount == 50
 
-    assert decide_waiting(owner, refund_id, approve)
+    assert decide_waiting(staff, refund_id, approve)
     assert saved(owner)[0][:2] == (status, "person")
-    assert waiting_refunds(owner) == []
+    assert waiting_refunds(staff) == []
     # Nobody can decide twice, or change an automatic refund.
-    assert not decide_waiting(owner, refund_id, not approve)
+    assert not decide_waiting(staff, refund_id, not approve)
     assert saved(owner)[0][:2] == (status, "person")
 
 
@@ -232,6 +243,38 @@ def test_refunds_need_autocommit(owner_url: str) -> None:
 def test_refund_user_is_limited(refunds: Refunds, query: str) -> None:
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         refunds.connection.execute(sql.SQL(query))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "query",
+    [
+        "UPDATE refunds SET amount = 5000, status = 'paid', decided_by = 'person'",
+        "UPDATE refunds SET status = 'paid', decided_by = 'rule'",  # hiding who decided
+        "DELETE FROM refunds",
+        "INSERT INTO refunds (complaint_id, amount, status, decided_by, requested_at) "
+        "VALUES (1, 500, 'paid', 'person', now())",
+        "UPDATE complaints SET message = 'changed'",
+        "SELECT * FROM customers",
+        "SELECT * FROM orders",
+    ],
+)
+def test_staff_user_is_limited(staff: psycopg.Connection, refunds: Refunds, query: str) -> None:
+    refunds.request(CUSTOMER, damaged(Salmon=4), "All off", SOON)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        staff.execute(sql.SQL(query))
+
+
+@pytest.mark.integration
+def test_staff_cannot_change_a_finished_refund(
+    owner: psycopg.Connection, staff: psycopg.Connection, refunds: Refunds
+) -> None:
+    refunds.request(CUSTOMER, damaged(Eggs=1), "Broke", SOON)
+    # Even without the check in our own query.
+    changed = staff.execute("UPDATE refunds SET status = 'declined', decided_by = 'person'")
+    staff.commit()
+    assert changed.rowcount == 0
+    assert saved(owner)[0][:2] == ("paid", "rule")
 
 
 @pytest.mark.integration

@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     database_readonly_url: PostgresDsn = Field(repr=False)
     # For the refund tool. This user can add refunds, but not change them.
     database_refunds_url: PostgresDsn = Field(repr=False)
+    # For staff. This user can decide waiting refunds, and change nothing else.
+    database_staff_url: PostgresDsn = Field(repr=False)
 
     # Tried in this order. A model without its API key is skipped.
     llm_models: list[str] = [
@@ -59,7 +61,12 @@ class Settings(BaseSettings):
     @property
     def secrets(self) -> list[str]:
         """Everything the logs must hide."""
-        urls = (self.database_url, self.database_readonly_url, self.database_refunds_url)
+        urls = (
+            self.database_url,
+            self.database_readonly_url,
+            self.database_refunds_url,
+            self.database_staff_url,
+        )
         found = [password_in(url) for url in urls]
         others = (
             self.gemini_api_key,

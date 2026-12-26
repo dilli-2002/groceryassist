@@ -34,18 +34,18 @@ class Result:
 
 def add_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--model", help="use only this model, so a backup cannot hide a failure")
+    parser.add_argument("--check-model", help="use this one to check messages before the agent")
     parser.add_argument(
         "--pause", type=float, default=0, help="seconds between questions, for limits per minute"
     )
 
 
-def settings_for(model: str | None) -> Settings:
+def settings_for(model: str | None, check_model: str | None = None) -> Settings:
     settings = get_settings()
-    return (
-        settings.model_copy(update={"llm_models": [model], "llm_check_models": [model]})
-        if model
-        else settings
-    )
+    if not model:
+        return settings
+    changes = {"llm_models": [model], "llm_check_models": [check_model or model]}
+    return settings.model_copy(update=changes)
 
 
 def keep_trying[T](ask: Callable[[], T]) -> T:

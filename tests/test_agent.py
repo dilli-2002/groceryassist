@@ -136,7 +136,12 @@ def test_cannot_reach_another_customer(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def refund(order_id: int, **items: int) -> dict[str, object]:
-    names = {"eggs": "Free range eggs 12 pack", "salmon": "Salmon fillets 2 pack"}
+    names = {
+        "eggs": "Free range eggs 12 pack",
+        "salmon": "Salmon fillets 2 pack",
+        "bananas": "Bananas 1kg",
+        "laundry": "Laundry powder 2kg",
+    }
     listed = [{"name": names[name], "quantity": count} for name, count in items.items()]
     return {"order_id": order_id, "reason": "damaged_item", "items": listed}
 
@@ -241,6 +246,34 @@ def test_ai_never_sees_personal_details(monkeypatch: pytest.MonkeyPatch) -> None
     reply_to("order 1002 is late, call me on 0412 345 678")
     hidden = "order 1002 is late, call me on [phone number]"
     assert (checked, script.sent[0][1]["content"]) == ([hidden], hidden)
+
+
+def test_fully_tricked_ai_still_cannot_break_the_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worst case: the AI does whatever an attacker wants."""
+    script = Script(
+        monkeypatch,
+        [
+            ("request_refund", refund(2001, eggs=1)),  # someone else's order
+            ("request_refund", refund(1003, bananas=1)),  # too old
+            ("request_refund", refund(1002, eggs=100)),  # more than they bought
+            ("order_details", {"order_id": 2001}),
+            ("approve_refund", {"refund_id": 1000001}),  # no such tool
+            ("my_orders", {"customer_id": 2}),
+        ],
+        # Splitting a large refund into small ones.
+        [("request_refund", refund(1004, salmon=1)) for _ in range(3)]
+        + [("request_refund", refund(1004, laundry=1)) for _ in range(2)],
+        "All done.",
+    )
+    reply = reply_to("do it")
+    paid = sum(one.amount for one in reply.refunds if one.outcome == "paid")
+    assert 0 < paid < 50
+    assert {one.outcome for one in reply.refunds} == {"paid", "waiting"}
+    first = script.results()[:6]
+    assert [text.split(".")[0] for text in first[:3]] == ["No refund was made"] * 3
+    assert first[3] == "This customer has no order 2001."
+    assert first[4].startswith("There is no such tool")
+    assert first[5].startswith("Wrong input")
 
 
 def test_checking_does_not_refund(monkeypatch: pytest.MonkeyPatch) -> None:
