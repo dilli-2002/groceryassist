@@ -30,6 +30,7 @@ logger = logging.getLogger("groceryassist.agent")
 
 REFUND_TOOLS = {"check_refund", "request_refund"}
 NO_REFUND = "No refund has been made."
+NO_MODEL = "none"  # our code wrote the reply, because every model failed
 MAX_STEPS = 5  # model calls for one message. The last one must answer, without tools.
 
 INSTRUCTIONS = """\
@@ -218,7 +219,7 @@ class Agent:
                 raise
             # The refund is already saved, so the customer must hear about it.
             text = " ".join(refund.explanation for refund in state["refunds"])
-            answer = Answer(text, "none", 0, 0, 0)
+            answer = Answer(text, NO_MODEL, 0, 0, 0)
         message: Message = {"role": "assistant", "content": answer.text}
         if answer.tool_calls:
             message["tool_calls"] = [

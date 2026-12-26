@@ -1,0 +1,15 @@
+{
+  "ollama_chat/llama3.2:3b, practice questions": {
+    "Agent: Right answer": "10/12",
+    "Agent: Right refund, or rightly none": "11/12",
+    "Agent: Right tools": "9/12",
+    "Messy messages: Right answer and source": "4/12",
+    "Messy messages: Said no policy covers it": "11/12",
+    "Policy answers: Right answer and source": "11/12",
+    "Policy answers: Said no policy covers it": "12/12",
+    "Policy search: Right section in the top 5": "22/24",
+    "Refunds: Right answer": "4/8",
+    "Refunds: Right refund, or rightly none": "5/8",
+    "Refunds: Right tools": "8/8"
+  }
+}

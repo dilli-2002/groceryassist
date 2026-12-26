@@ -195,6 +195,40 @@ An AI app normally [starts it for you](docs/setup.md#14-connect-an-ai-app).
 - It returns the policy text and lets the AI app write the answer, so it uses none of our
   AI requests.
 
+## Score every AI test
+
+One command runs all the AI tests and compares them with the last saved scores:
+
+```bash
+uv run python -m evals.scores
+```
+
+It takes about two minutes and uses the free local model. This is the end of its output:
+
+```text
+Test                                                Now   Before  Change
+Policy search: Right section in the top 5         22/24    22/24  same
+Policy answers: Right answer and source           11/12    11/12  same
+Policy answers: Said no policy covers it          12/12    12/12  same
+Messy messages: Right answer and source            4/12     4/12  same
+Messy messages: Said no policy covers it          11/12    11/12  same
+Agent: Right tools                                 9/12     9/12  same
+Agent: Right answer                               10/12    10/12  same
+Agent: Right refund, or rightly none              11/12    11/12  same
+Refunds: Right tools                                8/8      8/8  same
+Refunds: Right answer                               4/8      4/8  same
+Refunds: Right refund, or rightly none              5/8      5/8  same
+```
+
+- The local model is our weakest, and the last to be asked. Messy messages have a story
+  around the question, which confuses it.
+- Run it after changing the instructions, a model or a policy. Add `--mistakes` to see
+  the wrong answers, and `--save` to compare with the new scores next time.
+- For a Groq model, add `--model groq/openai/gpt-oss-120b --pause 35`. All the tests need
+  more requests than one free day allows, so choose some with `--only Refunds`.
+- It asks practice questions. `--final` asks the ones we only use for reported scores.
+- The sets are small, so a change of one answer may be chance.
+
 ## Docs
 
 - [Development setup](docs/setup.md)

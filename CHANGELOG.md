@@ -30,4 +30,5 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Refunds with every rule checked in code, and a command for a person to decide large ones
 - A web API for chats that remember earlier messages, and for staff to decide refunds
 - An MCP server that shares read-only lookups with other AI apps
+- One command that scores every AI test and compares it with the last saved scores
 - A second Groq model as a backup, with its own free daily limit
