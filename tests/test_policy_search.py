@@ -1,12 +1,16 @@
+import sys
 from collections.abc import Iterator
 
 import psycopg
 import pytest
 from alembic import command
 from psycopg.conninfo import make_conninfo
+from pydantic import PostgresDsn
 
 from evals.policy_search import SETS, by_meaning, load_questions, measure
+from groceryassist import policy_answers, policy_search
 from groceryassist.config import Settings
+from groceryassist.llm import Answer, NoModelAvailableError
 from groceryassist.policy_search import FOLDER, Section, read_sections, save_sections, search
 from tests.database import alembic_config, temporary_database
 
@@ -99,3 +103,50 @@ def test_the_agents_user_cannot_change_policies(readonly: psycopg.Connection) ->
 def test_search_quality_does_not_drop(readonly: psycopg.Connection, name: str) -> None:
     score = measure(readonly, by_meaning, name)
     assert score.found >= score.total * 0.85, score.missed
+
+
+@pytest.mark.integration
+def test_command_line(
+    owner: psycopg.Connection, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = Settings()
+    urls = {
+        name: PostgresDsn(str(getattr(real, name)).rsplit("/", 1)[0] + f"/{TEST_DATABASE}")
+        for name in ("database_url", "database_readonly_url")
+    }
+    settings = real.model_copy(update=urls)
+    for module in (policy_search, policy_answers):
+        monkeypatch.setattr(module, "get_settings", lambda: settings)
+    monkeypatch.setattr(policy_answers, "setup_logging", lambda *_: None)
+    monkeypatch.setattr(sys, "argv", ["policy_answers", "my eggs were smashed"])
+
+    owner.execute("DELETE FROM policy_sections")
+    owner.commit()
+    with pytest.raises(SystemExit, match="Nothing is indexed yet"):
+        policy_search.main(["my eggs were smashed"])
+    with pytest.raises(SystemExit, match="Nothing is indexed yet"):
+        policy_answers.main()
+
+    policy_search.main(["--index"])
+    policy_search.main(["my eggs were smashed"])
+    assert "Damaged items" in capsys.readouterr().out.splitlines()[0]
+
+    def answer(*_: object) -> Answer:
+        title = "Refunds: How long you have to ask"
+        reply = policy_answers.Reply(answer="Within 48 hours.", source=title)
+        return Answer(reply.model_dump_json(), "fake", 1, 1, 0.1)
+
+    def no_model(*_: object) -> Answer:
+        raise NoModelAvailableError("busy")
+
+    monkeypatch.setattr(policy_answers, "ask", answer)
+    monkeypatch.setattr(sys, "argv", ["policy_answers", "how long do I have to ask for a refund?"])
+    policy_answers.main()
+    expected = "Within 48 hours.\nSource: Refunds: How long you have to ask\n"
+    assert capsys.readouterr().out == expected
+    monkeypatch.setattr(policy_answers, "ask", no_model)
+    with pytest.raises(SystemExit, match="No model could answer"):
+        policy_answers.main()
+    monkeypatch.setattr(sys, "argv", ["policy_answers"])
+    with pytest.raises(SystemExit, match="Add a question"):
+        policy_answers.main()

@@ -34,3 +34,4 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - Limits on messages and sign-in attempts, and a limited database user for staff
 - One command that scores every AI test and compares it with the last saved scores
 - A second Groq model as a backup, with its own free daily limit
+- Test coverage, and a test of a whole refund from sign-in to staff approval

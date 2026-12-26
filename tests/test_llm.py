@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sys
 import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
+from groceryassist import llm
 from groceryassist.config import Settings
 from groceryassist.llm import NoModelAvailableError, ask, check_models
 
@@ -176,3 +178,23 @@ def test_check_reports_each_model_by_itself(
     assert "failed: RateLimitError" in lines[1]
     assert "no API key" in lines[2]
     assert check_models(using(settings, "good"))
+
+
+def test_command_line(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(models: str, *words: str) -> None:
+        monkeypatch.setattr(llm, "get_settings", lambda: using(settings, models))
+        monkeypatch.setattr(sys, "argv", ["llm", *words])
+        llm.main()
+
+    monkeypatch.setattr(llm, "setup_logging", lambda *_: None)
+    run("good", "hello", "there")
+    assert "good" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="No model could answer"):
+        run("busy", "hello")
+    # Other programs read this number: 0 means that every model works.
+    for model, code in (("good", 0), ("busy", 1)):
+        with pytest.raises(SystemExit) as stopped:
+            run(model)
+        assert stopped.value.code == code

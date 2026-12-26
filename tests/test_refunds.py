@@ -10,7 +10,9 @@ import pytest
 from alembic import command
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from pydantic import PostgresDsn
 
+from groceryassist import refunds as refunds_module
 from groceryassist.config import Settings
 from groceryassist.refunds import (
     Claim,
@@ -18,6 +20,7 @@ from groceryassist.refunds import (
     Refunds,
     decide,
     decide_waiting,
+    main,
     waiting_refunds,
 )
 from groceryassist.store import Order, OrderItem, OrderSummary
@@ -203,6 +206,39 @@ def test_large_refund_waits_for_a_person(
     # Nobody can decide twice, or change an automatic refund.
     assert not decide_waiting(staff, refund_id, not approve)
     assert saved(owner)[0][:2] == (status, "person")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("choice", "status"), [("approve", "paid"), ("decline", "declined")])
+def test_staff_commands(
+    refunds: Refunds,
+    owner: psycopg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    choice: str,
+    status: str,
+) -> None:
+    here = str(Settings().database_staff_url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}"
+    settings = Settings().model_copy(update={"database_staff_url": PostgresDsn(here)})
+    monkeypatch.setattr(refunds_module, "get_settings", lambda: settings)
+    refund_id = refunds.request(CUSTOMER, damaged(Salmon=4), "All off", SOON).refund_id
+
+    main(["list"])
+    listed = f'{refund_id}: $50.00, order 7, damaged_item\n    "All off"\n'
+    assert capsys.readouterr().out == listed
+    main([choice, str(refund_id)])
+    assert saved(owner)[0][:2] == (status, "person")
+    with pytest.raises(SystemExit, match="not waiting"):
+        main(["approve", str(refund_id)])
+    assert saved(owner)[0][:2] == (status, "person")
+
+
+@pytest.mark.integration
+def test_late_delivery_is_saved_once(owner: psycopg.Connection, refunds: Refunds) -> None:
+    late = Claim(7, "late_delivery", {})
+    assert refunds.request(CUSTOMER, late, "Late!", SOON).outcome == "paid"
+    assert refunds.request(CUSTOMER, late, "Late!", SOON).outcome == "refused"
+    assert saved(owner) == [("paid", "rule", "6.92", "late_delivery", "Late!")]
 
 
 @pytest.mark.integration
