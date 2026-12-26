@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -21,6 +22,7 @@ from groceryassist.refunds import (
     decide,
     decide_waiting,
     main,
+    matching_items,
     waiting_refunds,
 )
 from groceryassist.store import Order, OrderItem, OrderSummary
@@ -91,6 +93,53 @@ def test_refused(order: Order | None, claim: Claim, now: datetime, reason: str) 
     assert decision.outcome == "refused"
     assert decision.amount == 0
     assert reason in decision.explanation
+
+
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [
+        ("salmon", ["Salmon fillets 2 pack"]),
+        ("Salmon packs", ["Salmon fillets 2 pack"]),
+        ("EGG", ["Free range eggs 12 pack"]),
+        ("eggs free range", ["Free range eggs 12 pack"]),
+        ("milk", ["Oat milk 1L", "Milk 2L"]),
+        ("oat milk", ["Oat milk 1L"]),
+        ("milk 2l", ["Milk 2L"]),
+        ("almond milk", []),
+        ("pack", []),
+        ("", []),
+        ("mon", []),  # only whole words
+    ],
+)
+def test_everyday_names(name: str, found: list[str]) -> None:
+    bought = ["Salmon fillets 2 pack", "Free range eggs 12 pack", "Oat milk 1L", "Milk 2L"]
+    assert matching_items(name, bought) == found
+
+
+def test_exact_name_wins() -> None:
+    assert matching_items("milk", ["Oat milk 1L", "Milk"]) == ["Milk"]
+
+
+def test_plurals() -> None:
+    assert matching_items("tomato", ["Tomatoes 500g"]) == ["Tomatoes 500g"]
+    assert matching_items("strawberries", ["Strawberry jam"]) == ["Strawberry jam"]
+
+
+def test_unclear_name_is_not_guessed() -> None:
+    order = make_order()
+    milks = (OrderItem("Oat milk 1L", 1, Decimal(3)), OrderItem("Milk 2L", 1, Decimal(4)))
+    asked = decide(replace(order, items=milks), [], damaged(milk=1), SOON)
+    assert asked.outcome == "refused"
+    assert "Oat milk 1L, Milk 2L" in asked.explanation
+
+
+def test_two_names_for_one_item_are_added_up() -> None:
+    decision = decide(make_order(), [], damaged(salmon=1, Salmon=1), SOON)
+    assert decision.items == {"Salmon": 2}
+    assert decision.amount == 25
+    assert "$25.00 for 2 x Salmon is" in decision.explanation
+    assert decide(make_order(), [], damaged(egg=2, Eggs=2), SOON).outcome == "refused"
+    assert decide(make_order(), [], damaged(egg=-1, Eggs=2), SOON).outcome == "refused"
 
 
 def test_last_moment_still_counts() -> None:
@@ -170,6 +219,16 @@ def test_small_refund_is_paid_and_saved(owner: psycopg.Connection, refunds: Refu
     assert decision.refund_id and decision.refund_id > 1_000_000
     assert saved(owner) == [("paid", "rule", "12.80", "damaged_item", "They broke")]
     assert refunds.past(7) == [past("damaged_item", "12.80", Eggs=2)]
+
+
+@pytest.mark.integration
+def test_short_names_are_saved_as_the_real_item(
+    owner: psycopg.Connection, refunds: Refunds
+) -> None:
+    refunds.request(CUSTOMER, damaged(egg=2), "They broke", SOON)
+    assert refunds.past(7) == [past("damaged_item", "12.80", Eggs=2)]
+    # So the same eggs cannot be refunded again under another name.
+    assert refunds.request(CUSTOMER, damaged(Eggs=2), "Again", SOON).outcome == "refused"
 
 
 @pytest.mark.integration

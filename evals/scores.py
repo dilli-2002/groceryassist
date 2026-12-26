@@ -57,6 +57,7 @@ def parts(
         "Messy messages": partial(answers, f"messy_{questions}"),
         "Agent": partial(replies, questions),
         "Refunds": partial(replies, f"refunds_{questions}"),
+        "Product names": partial(replies, f"names_{questions}"),
         "Tricks": partial(measure_tricks, connection, questions, settings, pause),
         "Guardrails": partial(guardrails.measure, questions, settings=settings, pause=pause),
     }
