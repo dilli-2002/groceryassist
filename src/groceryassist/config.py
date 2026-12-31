@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     database_refunds_url: PostgresDsn = Field(repr=False)
     # For staff. This user can decide waiting refunds, and change nothing else.
     database_staff_url: PostgresDsn = Field(repr=False)
+    # For remembering chats and counting requests. This user cannot see the store.
+    database_chats_url: PostgresDsn = Field(repr=False)
 
     # Tried in this order. A model without its API key is skipped.
     llm_models: list[str] = [
@@ -72,6 +74,7 @@ class Settings(BaseSettings):
             self.database_readonly_url,
             self.database_refunds_url,
             self.database_staff_url,
+            self.database_chats_url,
         )
         found = [password_in(url) for url in urls]
         others = (

@@ -191,7 +191,14 @@ URL = "postgresql://user:not-a-real-password@localhost:5432/test"
 
 def settings_with(*models: str) -> Settings:
     values: dict[str, Any] = dict.fromkeys(
-        ("database_url", "database_readonly_url", "database_refunds_url", "database_staff_url"), URL
+        (
+            "database_url",
+            "database_readonly_url",
+            "database_refunds_url",
+            "database_staff_url",
+            "database_chats_url",
+        ),
+        URL,
     )
     return Settings(_env_file=None, llm_models=list(models), **values)
 

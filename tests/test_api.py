@@ -22,13 +22,13 @@ from groceryassist.api import (
     MESSAGES_PER_HOUR,
     SIGN_IN_LASTS,
     SIGN_INS_PER_15_MINUTES,
-    Conversations,
     create_app,
 )
 from groceryassist.config import Settings
 from groceryassist.llm import Message, NoModelAvailableError
 from groceryassist.refunds import Claim, Decision, Refunds
 from tests.database import add_small_store, alembic_config, temporary_database
+from tests.fakes import MemoryChats, MemoryLimiter
 
 TEST_DATABASE = "groceryassist_test_api"
 SECRET = "test-secret-that-is-long-enough-123"  # noqa: S105
@@ -74,12 +74,15 @@ def make_settings(**changes: Any) -> Settings:
         "database_readonly_url": NOWHERE,
         "database_refunds_url": NOWHERE,
         "database_staff_url": NOWHERE,
+        "database_chats_url": NOWHERE,
     }
     return Settings.model_construct(**{**given, **changes})
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setattr(api, "Chats", MemoryChats)
+    monkeypatch.setattr(api, "Limiter", MemoryLimiter)
     FakeAgent.asked.clear()
     return TestClient(create_app(make_settings(), open_fake_agent))
 
@@ -274,22 +277,6 @@ def test_does_not_start_without_its_secrets(name: str) -> None:
         create_app(make_settings(**{name: None}))
 
 
-def test_old_conversations_are_forgotten() -> None:
-    now = 0.0
-    chats = Conversations(most=2, clock=lambda: now)
-    hello = [{"role": "user", "content": "hello"}]
-    for name in ("a", "b", "a", "c"):
-        chats.add(name, 1, hello)
-    assert chats.history("b", 1) is None  # used longest ago
-    assert chats.history("a", 1) == hello * 2
-
-    chats.add("a", 1, hello * 20)
-    kept = chats.history("a", 1)
-    assert kept and len(kept) == Conversations.MOST_MESSAGES
-    now = Conversations.LASTS_SECONDS + 1
-    assert chats.history("a", 1) is None
-
-
 @pytest.fixture(scope="module")
 def database_url() -> Iterator[str]:
     with temporary_database(TEST_DATABASE) as url:
@@ -302,14 +289,17 @@ def real(database_url: str) -> Iterator[TestClient]:
     """The API with a real database, but still a made-up agent."""
     with psycopg.connect(database_url, autocommit=True) as owner:
         add_small_store(owner, datetime.now(UTC))
-    readonly, staff = (
+        owner.execute("TRUNCATE chats, recent_uses")
+    real = Settings()
+    readonly, staff, chats = (
         PostgresDsn(str(url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}")
-        for url in (Settings().database_readonly_url, Settings().database_staff_url)
+        for url in (real.database_readonly_url, real.database_staff_url, real.database_chats_url)
     )
     # The API does not get the owner's address, so this also shows that it does not need it.
     settings = make_settings(
         database_readonly_url=readonly,
         database_staff_url=staff,
+        database_chats_url=chats,
     )
     with TestClient(create_app(settings, open_fake_agent)) as client:
         yield client
@@ -377,3 +367,43 @@ def test_starts_without_the_search_model(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(api, "embedding_model", missing)
     api.warm_up()
+
+
+@pytest.mark.integration
+def test_restart_keeps_the_sign_in_the_chat_and_the_limit(
+    real: TestClient, database_url: str
+) -> None:
+    who = sign_in(real, "a@example.com", CUSTOMER_PASSWORD)
+    FakeAgent.asked.clear()
+    first = real.post("/v1/chat", json={"message": "I am me@example.com"}, headers=who).json()
+    settings = make_settings(
+        database_chats_url=PostgresDsn(
+            str(Settings().database_chats_url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}"
+        )
+    )
+    restarted = TestClient(create_app(settings, open_fake_agent))
+    again = {"message": "hi", "conversation_id": first["conversation_id"]}
+    assert restarted.post("/v1/chat", json=again, headers=who).status_code == 200
+    assert FakeAgent.asked[1][2][0]["content"] == "I am [email]"
+    with psycopg.connect(database_url) as owner:
+        assert owner.execute("SELECT count(*) FROM recent_uses").fetchone() == (3,)
+        assert "me@example" not in str(owner.execute("SELECT * FROM chats").fetchall())
+
+
+def test_reply_arrives_when_the_chat_cannot_be_saved(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object) -> None:
+        raise psycopg.OperationalError("secret details")
+
+    monkeypatch.setattr(MemoryChats, "add", fail)
+    response = client.post("/v1/chat", json={"message": "refund it"}, headers=ONE)
+    assert response.status_code == 200
+    assert response.json()["refunds"]
+
+
+def test_nothing_happens_when_the_limit_cannot_be_checked() -> None:
+    FakeAgent.asked.clear()
+    client = TestClient(create_app(make_settings(), open_fake_agent))
+    response = client.post("/v1/chat", json={"message": "hi"}, headers=ONE)
+    assert (response.status_code, FakeAgent.asked) == (503, [])

@@ -31,6 +31,7 @@ def make_settings(**changes: Any) -> Settings:
         "database_readonly_url": URL,
         "database_refunds_url": URL,
         "database_staff_url": URL,
+        "database_chats_url": URL,
         "groq_api_key": "secret-groq-key",
         "llm_models": [FIRST, SECOND],
         # Langfuse reuses the connection of a key it has seen, even a closed one.

@@ -6,6 +6,7 @@ x-settings: &settings
   DATABASE_READONLY_URL: postgresql://groceryassist_readonly:${POSTGRES_READONLY_PASSWORD}@db:5432/groceryassist
   DATABASE_REFUNDS_URL: postgresql://groceryassist_refunds:${POSTGRES_REFUNDS_PASSWORD}@db:5432/groceryassist
   DATABASE_STAFF_URL: postgresql://groceryassist_staff:${POSTGRES_STAFF_PASSWORD}@db:5432/groceryassist
+  DATABASE_CHATS_URL: postgresql://groceryassist_chats:${POSTGRES_CHATS_PASSWORD}@db:5432/groceryassist
   OLLAMA_URL: http://host.docker.internal:11434
 
 x-locked-down: &locked-down
@@ -25,6 +26,7 @@ services:
       POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:?Set POSTGRES_READONLY_PASSWORD in .env}
       POSTGRES_REFUNDS_PASSWORD: ${POSTGRES_REFUNDS_PASSWORD:?Set POSTGRES_REFUNDS_PASSWORD in .env}
       POSTGRES_STAFF_PASSWORD: ${POSTGRES_STAFF_PASSWORD:?Set POSTGRES_STAFF_PASSWORD in .env}
+      POSTGRES_CHATS_PASSWORD: ${POSTGRES_CHATS_PASSWORD:?Set POSTGRES_CHATS_PASSWORD in .env}
     ports:
       - "127.0.0.1:5432:5432" # reachable from this computer only
     volumes:

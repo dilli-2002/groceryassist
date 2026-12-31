@@ -46,6 +46,7 @@ def store(database_url: str) -> Iterator[TestClient]:
             "database_readonly_url": here(real.database_readonly_url),
             "database_refunds_url": here(real.database_refunds_url),
             "database_staff_url": here(real.database_staff_url),
+            "database_chats_url": here(real.database_chats_url),
             "sign_in_secret": SecretStr("test-secret-that-is-long-enough-123"),
             "test_customer_password": SecretStr(PASSWORD),
             "staff_password": SecretStr(PASSWORD),
