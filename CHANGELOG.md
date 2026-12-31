@@ -10,6 +10,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
   new database user: see [the setup guide](docs/setup.md)
 - Every person has their own password instead of a shared one. `TEST_CUSTOMER_PASSWORD` and
   `STAFF_PASSWORD` are gone: make accounts with `python -m groceryassist.accounts`
+- The API runs within 512 MB of memory, because policy search no longer needs PyTorch. Index
+  the policies again after updating: `python -m groceryassist.policy_search --index`
 
 ### Added
 

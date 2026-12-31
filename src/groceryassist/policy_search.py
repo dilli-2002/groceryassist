@@ -11,8 +11,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
+import numpy as np
 import psycopg
 from langchain_text_splitters import MarkdownHeaderTextSplitter
 from pgvector import Vector
@@ -22,16 +24,22 @@ from groceryassist.config import get_settings
 from groceryassist.logs import log_step, setup_logging
 
 if TYPE_CHECKING:
-    from sentence_transformers import SentenceTransformer
+    from onnxruntime import SessionOptions
 
 logger = logging.getLogger("groceryassist.policy_search")
+
+# ONNX Runtime reports its use to Microsoft, unless this is set before it is imported.
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 FOLDER = Path("policies")
 
 # Pinned, because numbers from different models or versions cannot be compared.
 # After changing it, index again. A different vector size also needs a migration.
-MODEL = "BAAI/bge-base-en-v1.5"
-MODEL_REVISION = "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+# This is BAAI/bge-base-en-v1.5 with its numbers rounded to 8 bits, which is 4 times smaller.
+MODEL = "Xenova/bge-base-en-v1.5"
+MODEL_REVISION = "4d6cd88e18e51a5e020c2c305726d76ada9c03cf"
+MODEL_FILE = "onnx/model_int8.onnx"
+MOST_TOKENS = 512  # it cannot read more, and the longest policy section is far shorter
 # This model was trained to expect these words before a question, but not before a document.
 QUESTION_PREFIX = "Represent this sentence for searching relevant passages: "
 
@@ -70,27 +78,103 @@ def read_sections(folder: Path = FOLDER) -> list[Section]:
     return sections
 
 
-@lru_cache
-def embedding_model() -> "SentenceTransformer":
-    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-    # Imported here because it takes seconds, and most of the app does not need it.
-    from sentence_transformers import SentenceTransformer
-    from transformers.utils.logging import disable_progress_bar
+def model_options() -> "SessionOptions":
+    # Imported here because most of the app does not need it.
+    from onnxruntime import SessionOptions
 
-    disable_progress_bar()  # type: ignore[no-untyped-call]
+    options = SessionOptions()
+    options.intra_op_num_threads = 1  # questions are short, and small servers have one core
+    # These keep extra copies in memory to save a few milliseconds.
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
+    options.add_session_config_entry("session.disable_prepacking", "1")
+    return options
+
+
+def split_model(model_file: str, folder: Path) -> Path:
+    """Save the model's numbers in a file of their own, once.
+
+    Then the system reads them from the disk when needed, and can drop them when memory is
+    short. Otherwise the app holds its own copy, about 100 MB.
+    """
+    from onnxruntime import GraphOptimizationLevel, InferenceSession
+
+    if not folder.exists():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=folder.parent) as temporary:
+            unfinished = Path(temporary) / "model"
+            unfinished.mkdir()
+            options = model_options()
+            options.graph_optimization_level = GraphOptimizationLevel.ORT_DISABLE_ALL
+            options.optimized_model_filepath = str(unfinished / "model.onnx")
+            for name, value in (("file_name", "model.data"), ("min_size_in_bytes", "1024")):
+                key = f"session.optimized_model_external_initializers_{name}"
+                options.add_session_config_entry(key, value)
+            InferenceSession(model_file, options, providers=["CPUExecutionProvider"])
+            try:
+                unfinished.rename(folder)  # all or nothing, if the app stops halfway
+            except OSError:
+                if not folder.exists():  # otherwise another process was first
+                    raise
+    return folder / "model.onnx"
+
+
+class EmbeddingModel:
+    """Turns text into numbers that are close together when the meaning is close.
+
+    It runs on ONNX Runtime, because PyTorch needs several times more memory.
+    """
+
+    def __init__(self, model_file: Path, words_file: str) -> None:
+        from onnxruntime import InferenceSession
+        from tokenizers import Tokenizer
+
+        self.session = InferenceSession(
+            model_file, model_options(), providers=["CPUExecutionProvider"]
+        )
+        self.words = Tokenizer.from_file(words_file)
+        self.words.enable_truncation(MOST_TOKENS)
+
+    def embed(self, text: str) -> Vector:
+        tokens = self.words.encode(text)
+        inputs = {
+            "input_ids": tokens.ids,
+            "attention_mask": tokens.attention_mask,
+            "token_type_ids": tokens.type_ids,
+        }
+        [output] = self.session.run(
+            None, {name: np.array([ids], dtype=np.int64) for name, ids in inputs.items()}
+        )
+        # This model puts the meaning of the whole text in the first token.
+        meaning = np.asarray(output)[0, 0]
+        return Vector(meaning / np.linalg.norm(meaning))
+
+
+@lru_cache
+def embedding_model() -> EmbeddingModel:
+    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.constants import HF_HOME
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    def load(saved: bool) -> EmbeddingModel:
+        model_file, words_file = (
+            hf_hub_download(MODEL, name, revision=MODEL_REVISION, local_files_only=saved)
+            for name in (MODEL_FILE, "tokenizer.json")
+        )
+        folder = Path(HF_HOME) / "groceryassist" / MODEL_REVISION
+        return EmbeddingModel(split_model(model_file, folder), words_file)
+
     try:
-        # The saved copy also works without internet.
-        return SentenceTransformer(MODEL, revision=MODEL_REVISION, local_files_only=True)
-    except OSError:
+        return load(saved=True)  # also works without internet
+    except LocalEntryNotFoundError:
         logger.info("downloading the embedding model", extra={"details": {"model": MODEL}})
-        return SentenceTransformer(MODEL, revision=MODEL_REVISION)
+        return load(saved=False)
 
 
 def embed(texts: Sequence[str]) -> list[Vector]:
-    vectors = embedding_model().encode(
-        list(texts), normalize_embeddings=True, show_progress_bar=False
-    )
-    return [Vector(vector) for vector in vectors]
+    model = embedding_model()
+    return [model.embed(text) for text in texts]
 
 
 def save_sections(connection: psycopg.Connection, sections: Sequence[Section]) -> None:
@@ -153,5 +237,4 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 if __name__ == "__main__":
     setup_logging(get_settings().log_level, get_settings().secrets)
-    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
     main()

@@ -202,7 +202,7 @@ The first run downloads a small AI model. Run the second command again whenever 
 policy changes.
 
 **Check:** `uv run python -m groceryassist.policy_search "my eggs were smashed"`
-lists `Damaged items` first.
+lists `Damaged items` in the first two.
 
 ## 13. Start the web API
 
@@ -273,7 +273,7 @@ Stop the API from step 13 first, because both use port 8000. `.env` needs the sa
 docker compose --profile app up -d --build --wait
 ```
 
-The first build downloads about 1 GB and takes several minutes. Later ones take seconds. It
+The first build downloads several hundred MB and takes several minutes. Later ones take seconds. It
 creates missing tables and indexes the policies, but adds no store data. If your database
 is empty, fill it with `uv run python -m data_pipeline.run`.
 

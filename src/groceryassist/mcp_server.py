@@ -4,7 +4,6 @@ An AI app starts it with: uv run python -m groceryassist.mcp_server --customer 1
 """
 
 import argparse
-import logging
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -118,7 +117,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     settings = get_settings()
     # Normal output carries the messages to the AI app, so logs must go to stderr.
     setup_logging("WARNING", settings.secrets)
-    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)
     create_server(str(settings.database_readonly_url), args.customer).run("stdio")
 
 

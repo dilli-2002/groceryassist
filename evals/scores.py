@@ -12,7 +12,6 @@ instructions until the final questions pass would make those scores look too goo
 
 import argparse
 import json
-import logging
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
@@ -153,7 +152,6 @@ def main() -> None:
     if needs_key(model, settings):
         parser.error(f"{model} has no API key in .env")
     setup_logging("ERROR", settings.secrets)
-    logging.getLogger("sentence_transformers").setLevel(logging.ERROR)
 
     questions = "final" if args.final else "choose"
     key = f"{model}, {'final' if args.final else 'practice'} questions"

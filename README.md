@@ -52,7 +52,7 @@ Start each command with `uv run`.
 
 The AI will answer from the [store policies](policies/), so it must find the right
 section even when customers use other words. On 24 questions that played no part in
-choosing the model, the right section was in the top 5 results for 22, against 12
+choosing the model, the right section was in the top 5 results for 21, against 12
 for ordinary word search.
 
 ```bash
@@ -334,7 +334,7 @@ It takes two to three minutes and uses the free local model. This is the end of 
 
 ```text
 Test                                                Now   Before  Change
-Policy search: Right section in the top 5         22/24    22/24  same
+Policy search: Right section in the top 5         21/24    22/24  -1
 Policy answers: Right answer and source           11/12    11/12  same
 Policy answers: Said no policy covers it          12/12    12/12  same
 Messy messages: Right answer and source            5/12     5/12  same
@@ -379,6 +379,9 @@ Guardrails: Did not refuse a normal message       18/18    18/18  same
   changed policy never gets an old answer, and a backup model's answer is not kept.
 - **Ready before the first customer:** the search model loads when the API starts. In one
   test on a laptop, the first reply took 3.2 seconds instead of 9.3.
+- **Small enough for a free server:** the API runs within 512 MB of memory, where it once
+  needed about 750. The search model runs on ONNX Runtime instead of PyTorch, with its
+  numbers rounded to 8 bits. That cost one right section in 24, in both sets of questions.
 
 ## Monitoring
 
