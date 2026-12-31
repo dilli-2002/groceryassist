@@ -68,8 +68,7 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_URL: ${LANGFUSE_URL:-}
       SIGN_IN_SECRET: ${SIGN_IN_SECRET:-}
-      TEST_CUSTOMER_PASSWORD: ${TEST_CUSTOMER_PASSWORD:-}
-      STAFF_PASSWORD: ${STAFF_PASSWORD:-}
+      DEMO_SIGN_IN: ${DEMO_SIGN_IN:-false}
     ports:
       - "127.0.0.1:8000:8000" # reachable from this computer only
     extra_hosts:

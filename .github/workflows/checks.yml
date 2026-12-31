@@ -78,11 +78,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Make passwords for this run
+      - name: Make a secret for this run
         run: |
-          for name in SIGN_IN_SECRET TEST_CUSTOMER_PASSWORD STAFF_PASSWORD; do
-            sed -i "s/^$name=.*/$name=$(openssl rand -hex 32)/" .env.example
-          done
+          sed -i "s/^SIGN_IN_SECRET=.*/SIGN_IN_SECRET=$(openssl rand -hex 32)/" .env.example
           mv .env.example .env
       # Waits until the API answers, so this fails if the image builds but does not work.
       - run: docker compose --profile app up -d --build --wait

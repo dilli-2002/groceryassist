@@ -17,6 +17,7 @@ from psycopg.conninfo import make_conninfo
 from pydantic import PostgresDsn, SecretStr
 
 from groceryassist import api
+from groceryassist.accounts import save_account
 from groceryassist.agent import Agent, AgentReply, OnProgress, Progress
 from groceryassist.api import (
     MESSAGES_PER_HOUR,
@@ -28,10 +29,11 @@ from groceryassist.config import Settings
 from groceryassist.llm import Message, NoModelAvailableError
 from groceryassist.refunds import Claim, Decision, Refunds
 from tests.database import add_small_store, alembic_config, temporary_database
-from tests.fakes import MemoryChats, MemoryLimiter
+from tests.fakes import MemoryChats, MemoryLimiter, NoAccounts
 
 TEST_DATABASE = "groceryassist_test_api"
 SECRET = "test-secret-that-is-long-enough-123"  # noqa: S105
+STAFF_EMAIL = "staff@example.com"
 CUSTOMER_PASSWORD = "customer-test"  # noqa: S105
 STAFF_PASSWORD = "staff-test-only"  # noqa: S105
 NOWHERE = PostgresDsn("postgresql://nobody:none@127.0.0.1:1/none")
@@ -68,8 +70,6 @@ def open_fake_agent(_: Settings, customer_id: int) -> Iterator[Agent]:
 def make_settings(**changes: Any) -> Settings:
     given = {
         "sign_in_secret": SecretStr(SECRET),
-        "test_customer_password": SecretStr(CUSTOMER_PASSWORD),
-        "staff_password": SecretStr(STAFF_PASSWORD),
         "database_url": NOWHERE,
         "database_readonly_url": NOWHERE,
         "database_refunds_url": NOWHERE,
@@ -83,6 +83,7 @@ def make_settings(**changes: Any) -> Settings:
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(api, "Chats", MemoryChats)
     monkeypatch.setattr(api, "Limiter", MemoryLimiter)
+    monkeypatch.setattr(api, "Accounts", NoAccounts)
     FakeAgent.asked.clear()
     return TestClient(create_app(make_settings(), open_fake_agent))
 
@@ -138,7 +139,14 @@ def test_cannot_read_another_customers_chat(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     "body",
-    [{}, {"message": "  "}, {"message": "x" * 2001}, {"message": "hi", "customer_id": 2}, []],
+    [
+        {},
+        {"message": "  "},
+        {"message": "x" * 2001},
+        {"message": "hi", "customer_id": 2},
+        {"message": "a\0b"},
+        [],
+    ],
 )
 def test_bad_messages_are_refused(client: TestClient, body: object) -> None:
     assert client.post("/v1/chat", json=body, headers=ONE).status_code == 422
@@ -254,10 +262,10 @@ def test_too_many_sign_ins(client: TestClient) -> None:
         given = {"username": name, "password": password}
         return client.post("/v1/sign-in", data=given).status_code
 
-    # Other names do not help, and then not even the right password works.
+    # Other names do not help.
     for number in range(SIGN_INS_PER_15_MINUTES):
         assert attempt(f"{number}@example.com", "guess") == 401
-    assert attempt("staff", STAFF_PASSWORD) == 429
+    assert attempt("staff@example.com", "guess") == 429
 
 
 def test_missing_database_gives_a_clear_error(client: TestClient) -> None:
@@ -271,10 +279,29 @@ def test_api_documents_itself(client: TestClient) -> None:
     assert {"/v1/chat", "/v1/sign-in", "/v1/refunds/waiting"} <= set(paths)
 
 
-@pytest.mark.parametrize("name", ["sign_in_secret", "test_customer_password", "staff_password"])
-def test_does_not_start_without_its_secrets(name: str) -> None:
-    with pytest.raises(RuntimeError, match=name.upper()):
-        create_app(make_settings(**{name: None}))
+def test_does_not_start_without_its_secret() -> None:
+    with pytest.raises(RuntimeError, match="SIGN_IN_SECRET"):
+        create_app(make_settings(sign_in_secret=None))
+
+
+def test_no_demo_unless_it_is_switched_on(client: TestClient) -> None:
+    assert Settings.model_fields["demo_sign_in"].default is False
+    assert client.get("/v1/demo").json() == {"available": False}
+    assert client.post("/v1/demo").status_code == 404
+
+
+def test_demo_visitors_share_one_limit_for_each_address(client: TestClient) -> None:
+    def demo(customer_id: str) -> dict[str, str]:
+        claims = {"sub": customer_id, "exp": datetime.now(UTC) + SIGN_IN_LASTS, "demo": True}
+        return {"Authorization": f"Bearer {jwt.encode(claims, SECRET, algorithm='HS256')}"}
+
+    hello = {"message": "hi"}
+    for number in range(MESSAGES_PER_HOUR):
+        who = demo(str(1 + number % 2))
+        assert client.post("/v1/chat", json=hello, headers=who).status_code == 200
+    assert client.post("/v1/chat", json=hello, headers=demo("3")).status_code == 429
+    # Real customers are not held up by the demo.
+    assert client.post("/v1/chat", json=hello, headers=ONE).status_code == 200
 
 
 @pytest.fixture(scope="module")
@@ -289,7 +316,10 @@ def real(database_url: str) -> Iterator[TestClient]:
     """The API with a real database, but still a made-up agent."""
     with psycopg.connect(database_url, autocommit=True) as owner:
         add_small_store(owner, datetime.now(UTC))
-        owner.execute("TRUNCATE chats, recent_uses")
+        owner.execute("TRUNCATE chats, recent_uses, accounts")
+        for email in ("a@example.com", "b@example.com"):
+            save_account(owner, email, CUSTOMER_PASSWORD, "customer")
+        save_account(owner, STAFF_EMAIL, STAFF_PASSWORD, "staff")
     real = Settings()
     readonly, staff, chats = (
         PostgresDsn(str(url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}")
@@ -300,6 +330,7 @@ def real(database_url: str) -> Iterator[TestClient]:
         database_readonly_url=readonly,
         database_staff_url=staff,
         database_chats_url=chats,
+        demo_sign_in=True,
     )
     with TestClient(create_app(settings, open_fake_agent)) as client:
         yield client
@@ -327,7 +358,8 @@ def test_signing_in(real: TestClient) -> None:
     [
         ("a@example.com", "wrong"),
         ("a@example.com", STAFF_PASSWORD),
-        ("staff", CUSTOMER_PASSWORD),
+        ("staff@example.com", CUSTOMER_PASSWORD),
+        ("staff", STAFF_PASSWORD),
         ("nobody@example.com", CUSTOMER_PASSWORD),
         ("' OR 1=1 --", CUSTOMER_PASSWORD),
     ],
@@ -346,7 +378,7 @@ def test_staff_decide_a_waiting_refund(
         claim = Claim(7, "damaged_item", {"Salmon": 4})
         Refunds(connection).request(1, claim, "All off", datetime.now(UTC))
 
-    staff = sign_in(real, "staff", STAFF_PASSWORD)
+    staff = sign_in(real, STAFF_EMAIL, STAFF_PASSWORD)
     [waiting] = real.get("/v1/refunds/waiting", headers=staff).json()
     assert (waiting["amount"], waiting["message"]) == ("50.00", "All off")
 
@@ -407,3 +439,24 @@ def test_nothing_happens_when_the_limit_cannot_be_checked() -> None:
     client = TestClient(create_app(make_settings(), open_fake_agent))
     response = client.post("/v1/chat", json={"message": "hi"}, headers=ONE)
     assert (response.status_code, FakeAgent.asked) == (503, [])
+
+
+@pytest.mark.integration
+def test_demo_is_a_customer_with_an_order(real: TestClient, database_url: str) -> None:
+    started = real.post("/v1/demo").json()
+    assert started["role"] == "customer"
+    who = {"Authorization": f"Bearer {started['access_token']}"}
+    FakeAgent.asked.clear()
+    assert real.post("/v1/chat", json={"message": "hi"}, headers=who).status_code == 200
+    assert FakeAgent.asked[0][0] == 1  # only Mei has an order
+    assert real.get("/v1/refunds/waiting", headers=who).status_code == 403
+
+    with psycopg.connect(database_url, autocommit=True) as owner:
+        owner.execute("UPDATE orders SET status = 'cancelled', delivered_at = NULL")
+    assert real.post("/v1/demo").status_code == 503
+
+
+@pytest.mark.integration
+def test_demos_count_as_sign_ins(real: TestClient) -> None:
+    codes = [real.post("/v1/demo").status_code for _ in range(SIGN_INS_PER_15_MINUTES + 1)]
+    assert codes == [200] * SIGN_INS_PER_15_MINUTES + [429]

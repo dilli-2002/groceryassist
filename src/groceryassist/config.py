@@ -59,8 +59,8 @@ class Settings(BaseSettings):
 
     # Only the web API needs these.
     sign_in_secret: SecretStr | None = Field(default=None, min_length=32)
-    test_customer_password: SecretStr | None = Field(default=None, min_length=8)
-    staff_password: SecretStr | None = Field(default=None, min_length=8)
+    # Lets anyone in as a made-up customer. Only for a store where all the data is made up.
+    demo_sign_in: bool = False
 
     @property
     def database_password(self) -> str:
@@ -82,8 +82,6 @@ class Settings(BaseSettings):
             self.groq_api_key,
             self.langfuse_secret_key,
             self.sign_in_secret,
-            self.test_customer_password,
-            self.staff_password,
         )
         found += [secret.get_secret_value() for secret in others if secret]
         return [secret for secret in found if secret]

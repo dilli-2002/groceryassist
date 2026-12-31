@@ -148,6 +148,13 @@ output:empty {
   gap: 1rem;
 }
 
+.demo {
+  display: grid;
+  gap: 0.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px dashed var(--soft);
+}
+
 .sign-in label {
   display: grid;
   gap: 0.25rem;

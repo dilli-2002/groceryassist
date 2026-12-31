@@ -39,6 +39,7 @@ beforeEach(() => {
       const role = (body as string).includes("username=staff") ? "staff" : "customer";
       return json({ access_token: "token-1", role });
     },
+    "/v1/demo": () => json({ available: false }),
   };
   vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
     const text = options.body?.toString() ?? "";
@@ -47,7 +48,7 @@ beforeEach(() => {
       body: text.startsWith("{") ? JSON.parse(text) : text,
       token: new Headers(options.headers).get("Authorization"),
     };
-    calls.push(call);
+    if (path !== "/v1/demo") calls.push(call); // asked every time the page opens
     const handler = handlers[path];
     if (!handler) throw new Error(`unexpected request: ${path}`);
     return handler(call);
@@ -70,6 +71,32 @@ test("wrong password", async () => {
   await open();
   expect((await screen.findByRole("alert")).textContent).toBe("Wrong name or password.");
   expect(screen.queryByLabelText("Your message")).toBeNull();
+});
+
+test("visitors can try the demo without a password", async () => {
+  let started = false;
+  handlers["/v1/demo"] = () => json({ available: true });
+  const user = userEvent.setup();
+  render(<App />);
+  const button = await screen.findByRole("button", { name: "Try the demo" });
+  handlers["/v1/demo"] = () => {
+    started = true;
+    return json({ access_token: "token-2", role: "customer" });
+  };
+  await user.click(button);
+  await box();
+  expect(started).toBe(true);
+});
+
+test("no demo button when there is no demo, or it cannot be checked", async () => {
+  for (const answer of [json({ available: false }), json({}, 503)]) {
+    handlers["/v1/demo"] = () => answer;
+    const { unmount } = render(<App />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("button", { name: "Try the demo" })).toBeNull();
+    screen.getByLabelText("Password");
+    unmount();
+  }
 });
 
 test("chats, and continues the same chat", async () => {

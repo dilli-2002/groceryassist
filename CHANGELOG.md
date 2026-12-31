@@ -8,6 +8,12 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 - Chats and limits are saved in the database, so a restart does not lose them. This needs a
   new database user: see [the setup guide](docs/setup.md)
+- Every person has their own password instead of a shared one. `TEST_CUSTOMER_PASSWORD` and
+  `STAFF_PASSWORD` are gone: make accounts with `python -m groceryassist.accounts`
+
+### Added
+
+- "Try the demo" signs visitors in as a made-up customer
 
 ## [0.1.0] - 2026-12-27
 

@@ -65,6 +65,15 @@ export async function signIn(name: string, password: string): Promise<Session> {
   return { token: access_token, role };
 }
 
+export async function hasDemo(): Promise<boolean> {
+  return (await (await request("/v1/demo")).json()).available;
+}
+
+export async function startDemo(): Promise<Session> {
+  const { access_token, role } = await (await request("/v1/demo", { method: "POST" })).json();
+  return { token: access_token, role };
+}
+
 export async function sendMessage(
   token: string,
   message: string,

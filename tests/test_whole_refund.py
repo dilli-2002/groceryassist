@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from pydantic import PostgresDsn, SecretStr
 
 from groceryassist import llm
+from groceryassist.accounts import save_account
 from groceryassist.api import create_app
 from groceryassist.config import Settings
 from groceryassist.llm import Answer, Message, ToolCall
@@ -34,6 +35,9 @@ def database_url() -> Iterator[str]:
 def store(database_url: str) -> Iterator[TestClient]:
     with psycopg.connect(database_url, autocommit=True) as owner:
         add_small_store(owner, datetime.now(UTC))
+        for email in ("a@example.com", "b@example.com"):
+            save_account(owner, email, PASSWORD, "customer")
+        save_account(owner, "staff@example.com", PASSWORD, "staff")
 
     def here(url: PostgresDsn) -> PostgresDsn:
         return PostgresDsn(str(url).rsplit("/", 1)[0] + f"/{TEST_DATABASE}")
@@ -48,8 +52,6 @@ def store(database_url: str) -> Iterator[TestClient]:
             "database_staff_url": here(real.database_staff_url),
             "database_chats_url": here(real.database_chats_url),
             "sign_in_secret": SecretStr("test-secret-that-is-long-enough-123"),
-            "test_customer_password": SecretStr(PASSWORD),
-            "staff_password": SecretStr(PASSWORD),
             "llm_models": ["ollama_chat/made-up"],
             "llm_check_models": ["ollama_chat/made-up"],
         }
@@ -100,7 +102,7 @@ def test_a_large_refund_from_sign_in_to_decision(
     store: TestClient, monkeypatch: pytest.MonkeyPatch, choice: str, status: str
 ) -> None:
     monkeypatch.setattr(llm, "ask_model", made_up_model)
-    mei, tom, staff = (sign_in(store, name) for name in ("a@example.com", "b@example.com", "staff"))
+    mei, tom, staff = (sign_in(store, f"{name}@example.com") for name in ("a", "b", "staff"))
 
     # The customer explains, then asks. $50 is too much for the code to approve by itself.
     first = chat(store, mei, "All 4 salmon were off. Call me on 0412 345 678")
@@ -140,5 +142,5 @@ def test_no_model_saves_nothing(store: TestClient, monkeypatch: pytest.MonkeyPat
     who = sign_in(store, "a@example.com")
     response = store.post("/v1/chat", json={"message": "refund the salmon"}, headers=who)
     assert response.status_code == 503
-    staff = sign_in(store, "staff")
+    staff = sign_in(store, "staff@example.com")
     assert store.get("/v1/refunds/waiting", headers=staff).json() == []
