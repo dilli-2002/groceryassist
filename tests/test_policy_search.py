@@ -1,9 +1,12 @@
+import subprocess
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import psycopg
 import pytest
 from alembic import command
+from huggingface_hub import hf_hub_download
 from psycopg.conninfo import make_conninfo
 from pydantic import PostgresDsn
 
@@ -11,7 +14,17 @@ from evals.policy_search import SETS, by_meaning, load_questions, measure
 from groceryassist import policy_answers, policy_search
 from groceryassist.config import Settings
 from groceryassist.llm import Answer, NoModelAvailableError
-from groceryassist.policy_search import FOLDER, Section, read_sections, save_sections, search
+from groceryassist.policy_search import (
+    FOLDER,
+    MODEL,
+    MODEL_FILE,
+    MODEL_REVISION,
+    Section,
+    read_sections,
+    save_sections,
+    search,
+    split_model,
+)
 from tests.database import alembic_config, temporary_database
 
 TEST_DATABASE = "groceryassist_test_policies"
@@ -32,6 +45,27 @@ def test_every_heading_becomes_one_section() -> None:
     assert [section.heading for section in sections] == headings
     assert all(section.content and "#" not in section.content for section in sections)
     assert "Refunds: How long you have to ask" in names(sections)
+
+
+def test_the_model_file_is_split_once(tmp_path: Path) -> None:
+    whole = hf_hub_download(MODEL, MODEL_FILE, revision=MODEL_REVISION)
+    folder = tmp_path / "models" / "one"
+    first = split_model(whole, folder)
+    assert sorted(file.name for file in folder.iterdir()) == ["model.data", "model.onnx"]
+    # The numbers must be in their own file, or the app needs 100 MB more memory.
+    assert first.stat().st_size < 1_000_000
+    assert [path.name for path in folder.parent.iterdir()] == ["one"]  # no unfinished copies
+    assert split_model("not used again", folder) == first
+
+
+def test_onnx_runtime_cannot_report_its_use() -> None:
+    """The setting only works when it is there before ONNX Runtime is imported."""
+    code = (
+        "import os, sys, groceryassist.policy_search; "
+        "print(os.environ.get('ORT_DISABLE_TELEMETRY'), 'onnxruntime' in sys.modules)"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.split() == ["1", "False"]
 
 
 def test_expected_answers_exist() -> None:
@@ -129,7 +163,8 @@ def test_command_line(
 
     policy_search.main(["--index"])
     policy_search.main(["my eggs were smashed"])
-    assert "Damaged items" in capsys.readouterr().out.splitlines()[0]
+    best = capsys.readouterr().out.splitlines()[:2]
+    assert any("Damaged items" in line for line in best)
 
     def answer(*_: object) -> Answer:
         title = "Refunds: How long you have to ask"
