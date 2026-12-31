@@ -4,6 +4,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Chats and limits are saved in the database, so a restart does not lose them. This needs a
+  new database user: see [the setup guide](docs/setup.md)
+
 ## [0.1.0] - 2026-12-27
 
 The first version. It runs on one computer, with free AI models and made-up data.

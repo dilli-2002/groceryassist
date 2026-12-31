@@ -225,7 +225,10 @@ Then try it at <http://localhost:8000/docs>. It needs a
 
 - The customer comes from the signed token, so nobody can ask as someone else.
 - `refunds` lists what was really saved, whatever the AI's text says.
-- Chats are kept in memory for an hour. They are lost when the API restarts.
+- Chats are saved in the database without emails, phone or card numbers. They stop working
+  an hour after the last message, and the next saved message deletes them.
+- Message and sign-in limits are counted in the database too, so a restart does not reset
+  them and several copies of the API share them. People are stored as codes, not addresses.
 - **Sign-in is only for testing:** all the fake customers share one password.
 
 ## The MCP server

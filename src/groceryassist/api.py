@@ -9,10 +9,8 @@ import logging
 import math
 import secrets
 import threading
-import time
 import uuid
-from collections import OrderedDict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -33,6 +31,7 @@ from starlette.types import Scope
 
 from groceryassist import monitoring
 from groceryassist.agent import Agent, OnProgress, open_agent
+from groceryassist.chats import Chats
 from groceryassist.config import Settings, get_settings
 from groceryassist.guardrails import hide_personal_details
 from groceryassist.limits import Limiter
@@ -103,38 +102,6 @@ def required(value: SecretStr | None, name: str) -> str:
     if value is None:
         raise RuntimeError(f"Set {name} in .env. See docs/setup.md, section 13.")
     return value.get_secret_value()
-
-
-class Conversations:
-    """Remembers recent chats, so "the eggs" makes sense after "which item?".
-
-    Kept in memory: they are lost when the API restarts, and one process must serve them all.
-    """
-
-    LASTS_SECONDS = 3600
-    MOST_MESSAGES = 10  # older ones are dropped, to keep requests to the AI small
-
-    def __init__(self, most: int = 1000, clock: Callable[[], float] = time.monotonic) -> None:
-        self.most = most
-        self.clock = clock
-        self.lock = threading.Lock()
-        self.chats: OrderedDict[str, tuple[int, float, list[Message]]] = OrderedDict()
-
-    def history(self, conversation_id: str, customer_id: int) -> list[Message] | None:
-        """None if it is unknown, too old or someone else's, without saying which."""
-        with self.lock:
-            owner, last_used, messages = self.chats.get(conversation_id, (None, 0.0, []))
-            if owner != customer_id or self.clock() - last_used > self.LASTS_SECONDS:
-                return None
-            return list(messages)
-
-    def add(self, conversation_id: str, customer_id: int, new: Sequence[Message]) -> None:
-        with self.lock:
-            _, _, messages = self.chats.pop(conversation_id, (customer_id, 0.0, []))
-            kept = [*messages, *new][-self.MOST_MESSAGES :]
-            self.chats[conversation_id] = (customer_id, self.clock(), kept)
-            while len(self.chats) > self.most:
-                self.chats.popitem(last=False)  # the one that was used longest ago
 
 
 class Body(BaseModel):
@@ -238,9 +205,9 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         monitoring.start(settings)  # it sends what is left by itself when the app stops
         warm_up()
     sign_in = SignIn(settings)
-    conversations = Conversations()
-    messages = Limiter(MESSAGES_PER_HOUR, 60 * 60)
-    sign_ins = Limiter(SIGN_INS_PER_15_MINUTES, 15 * 60)
+    chats = Chats(settings)
+    messages = Limiter(settings, sign_in.secret, "messages", MESSAGES_PER_HOUR, 60 * 60)
+    sign_ins = Limiter(settings, sign_in.secret, "sign-ins", SIGN_INS_PER_15_MINUTES, 15 * 60)
     app = FastAPI(
         title="GroceryAssist",
         version="1",
@@ -315,7 +282,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         conversation_id = body.conversation_id or str(uuid.uuid4())
         history: list[Message] = []
         if body.conversation_id:
-            found = conversations.history(conversation_id, customer_id)
+            found = chats.history(conversation_id, customer_id)
             if found is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Start a new conversation.")
             history = found
@@ -327,14 +294,18 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             open_agent(settings, turn.customer_id) as agent,
         ):
             answer = agent.reply(turn.message, history=turn.history, on_progress=on_progress)
-        conversations.add(
-            turn.conversation_id,
-            turn.customer_id,
-            [
-                {"role": "user", "content": hide_personal_details(turn.message)},
-                {"role": "assistant", "content": answer.text},
-            ],
-        )
+        try:
+            chats.add(
+                turn.conversation_id,
+                turn.customer_id,
+                [
+                    {"role": "user", "content": hide_personal_details(turn.message)},
+                    {"role": "assistant", "content": hide_personal_details(answer.text)},
+                ],
+            )
+        except psycopg.OperationalError:
+            # A refund may have been made, so the customer must still get the reply.
+            logger.exception("chat not saved")
         return ChatReply(
             conversation_id=turn.conversation_id,
             reply=answer.text,
