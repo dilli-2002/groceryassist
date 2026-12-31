@@ -334,3 +334,40 @@ You can also [run Langfuse yourself](https://langfuse.com/self-hosting/deploymen
 but it asks for 16 GB of memory, so do not start it next to everything else on a laptop.
 
 **Check:** Langfuse shows a trace called `reply`, with the models and tools inside it.
+
+## 18. Put the demo online
+
+Free, and neither site should ask for a card. If one does, stop. Do this after the changes
+are on `main`.
+
+1. **Database.** Sign up at <https://neon.com> and create a project in Sydney with
+   Postgres 17. Copy its connection address into a new file called `.env.hosted`:
+
+   ```ini
+   DATABASE_URL=postgresql://...
+   ```
+
+2. **Fill it.** This makes the limited users, the tables, the orders and the policies. It
+   replaces what is in that database, and adds the other addresses to the file:
+
+   ```bash
+   uv run python -m data_pipeline.hosted
+   ```
+
+3. **App.** Sign up at <https://render.com> with GitHub, choose New, then Blueprint, and pick
+   this repository. Render reads [`render.yaml`](../render.yaml) and asks for the four
+   limited addresses in `.env.hosted` and your `GROQ_API_KEY`. It never needs
+   `DATABASE_URL`.
+
+4. **New orders every night.** Refunds must be asked for within 48 hours, so old orders make
+   a poor demo. Give GitHub the `DATABASE_URL` from `.env.hosted`. It asks for the value, so
+   that it does not stay in the terminal's history:
+
+   ```bash
+   gh secret set LIVE_DATABASE_URL
+   ```
+
+After 15 quiet minutes the app sleeps, and the next visitor waits one or two minutes. GitHub
+stops nightly jobs after 60 days without changes to the repository, and sends an email first.
+
+**Check:** the address that Render shows opens the chat page, and "Try the demo" answers.

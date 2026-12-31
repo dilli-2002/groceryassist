@@ -23,6 +23,7 @@ dependencies = [
     "psycopg[binary]>=3.3.11",
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
+    "python-dotenv>=1.2.4",
     "python-multipart>=0.0.37",
     "tokenizers>=0.23",
     "uvicorn[standard]>=0.58.0",
@@ -53,7 +54,9 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pyyaml>=6.0.5",
     "ruff>=0.17.8",
+    "types-pyyaml>=6.0.12.20261230",
 ]
 
 [tool.uv]

@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     sign_in_secret: SecretStr | None = Field(default=None, min_length=32)
     # Lets anyone in as a made-up customer. Only for a store where all the data is made up.
     demo_sign_in: bool = False
+    # Behind a proxy, the header that carries the visitor's address. The proxy must always set
+    # it itself, or visitors could make up a new address to get around the limits.
+    address_header: str | None = None
 
     @property
     def database_password(self) -> str:
