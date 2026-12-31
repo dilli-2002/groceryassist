@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+from groceryassist.accounts import Role
 from groceryassist.config import Settings
 from groceryassist.llm import Message
 
@@ -15,6 +16,14 @@ class MemoryChats:
 
     def add(self, chat_id: str, customer_id: int, new: Sequence[Message]) -> None:
         self.chats.setdefault((chat_id, customer_id), []).extend(new)
+
+
+class NoAccounts:
+    def __init__(self, _: Settings) -> None:
+        pass
+
+    def check(self, _: str, __: str) -> Role | None:
+        return None
 
 
 class MemoryLimiter:

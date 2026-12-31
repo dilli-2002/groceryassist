@@ -7,7 +7,6 @@ Then open http://localhost:8000/docs to try it.
 import json
 import logging
 import math
-import secrets
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -30,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from starlette.types import Scope
 
 from groceryassist import monitoring
+from groceryassist.accounts import Accounts, Role, tidy
 from groceryassist.agent import Agent, OnProgress, open_agent
 from groceryassist.chats import Chats
 from groceryassist.config import Settings, get_settings
@@ -57,36 +57,48 @@ logger = logging.getLogger("groceryassist.api")
 @dataclass(frozen=True)
 class User:
     customer_id: int | None  # None for staff
+    is_demo: bool = False
 
 
 class SignIn:
-    """Test sign-in with shared passwords from .env. Real customers would need real accounts."""
-
     def __init__(self, settings: Settings) -> None:
         self.database_url = str(settings.database_readonly_url)
         self.secret = required(settings.sign_in_secret, "SIGN_IN_SECRET")
-        self.customer_password = required(settings.test_customer_password, "TEST_CUSTOMER_PASSWORD")
-        self.staff_password = required(settings.staff_password, "STAFF_PASSWORD")
+        self.accounts = Accounts(settings)
 
-    def token(self, name: str, password: str) -> str | None:
+    def with_password(self, email: str, password: str) -> tuple[str, Role] | None:
         """A signed note saying who this is. Nobody can change it without our secret."""
-        is_staff = name == STAFF
-        expected = self.staff_password if is_staff else self.customer_password
-        # Takes the same time for every wrong password, so timing gives no hints.
-        if not secrets.compare_digest(password.encode(), expected.encode()):
-            return None
-        subject = STAFF if is_staff else self.find_customer(name)
-        if subject is None:
-            return None
-        claims = {"sub": subject, "exp": datetime.now(UTC) + SIGN_IN_LASTS}
+        role = self.accounts.check(email, password)
+        if role == "staff":
+            return self.token(STAFF), role
+        if role == "customer" and (customer_id := self.find_customer(email)):
+            return self.token(str(customer_id)), role
+        return None
+
+    def as_demo(self) -> str | None:
+        """A made-up customer with a recent order. Different ones, so visitors rarely share."""
+        with psycopg.connect(self.database_url, connect_timeout=5) as connection:
+            row = connection.execute("""
+                SELECT customer_id FROM (
+                    SELECT customer_id FROM orders
+                    WHERE status = 'delivered'
+                      AND order_id NOT IN (SELECT order_id FROM complaints)
+                    ORDER BY delivered_at DESC LIMIT 50
+                ) AS latest
+                ORDER BY random() LIMIT 1
+            """).fetchone()
+        return self.token(str(row[0]), is_demo=True) if row else None
+
+    def token(self, subject: str, is_demo: bool = False) -> str:
+        claims = {"sub": subject, "exp": datetime.now(UTC) + SIGN_IN_LASTS, "demo": is_demo}
         return jwt.encode(claims, self.secret, algorithm="HS256")
 
-    def find_customer(self, email: str) -> str | None:
+    def find_customer(self, email: str) -> int | None:
         with psycopg.connect(self.database_url, connect_timeout=5) as connection:
             row = connection.execute(
-                "SELECT customer_id FROM customers WHERE email = %s", (email,)
+                "SELECT customer_id FROM customers WHERE email = %s", (tidy(email),)
             ).fetchone()
-        return str(row[0]) if row else None
+        return row[0] if row else None
 
     def user(self, token: str) -> User | None:
         try:
@@ -95,12 +107,14 @@ class SignIn:
             )
         except jwt.InvalidTokenError:
             return None
-        return User(None if claims["sub"] == STAFF else int(claims["sub"]))
+        if claims["sub"] == STAFF:
+            return User(None)
+        return User(int(claims["sub"]), claims.get("demo", False))
 
 
 def required(value: SecretStr | None, name: str) -> str:
     if value is None:
-        raise RuntimeError(f"Set {name} in .env. See docs/setup.md, section 13.")
+        raise RuntimeError(f"Set {name} in .env. See docs/setup.md, step 13.")
     return value.get_secret_value()
 
 
@@ -109,7 +123,13 @@ class Body(BaseModel):
 
 
 class ChatRequest(Body):
-    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    message: Annotated[
+        str,
+        # Postgres cannot store the character 0.
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]*$"
+        ),
+    ]
     conversation_id: str | None = Field(default=None, description="Leave out to start a new chat")
 
 
@@ -147,7 +167,11 @@ class DecidedRefund(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"  # noqa: S105 - a fixed word, not a password
-    role: Literal["customer", "staff"]
+    role: Role
+
+
+class Demo(BaseModel):
+    available: bool
 
 
 OpenAgent = Callable[[Settings, int], AbstractContextManager[Agent]]
@@ -160,6 +184,10 @@ def stop_if_too_many(limiter: Limiter, person: str) -> None:
             f"Too many requests. Try again in {math.ceil(seconds / 60)} minutes.",
             headers={"Retry-After": str(seconds)},
         )
+
+
+def address(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 def event(name: str, data: dict[str, Any]) -> str:
@@ -230,6 +258,10 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Only customers can chat.")
         return user.customer_id
 
+    def counted_as(user: Annotated[User, Depends(signed_in)], request: Request) -> str:
+        """Whose messages these are. A new demo must not give a visitor new messages."""
+        return f"demo {address(request)}" if user.is_demo else str(user.customer_id)
+
     def staff(user: Annotated[User, Depends(signed_in)]) -> None:
         if user.customer_id is not None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Only staff can do this.")
@@ -260,13 +292,30 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
     def sign_in_with_password(
         form: Annotated[OAuth2PasswordRequestForm, Depends()], request: Request
     ) -> Token:
-        """Use a customer's email, or "staff", with the test password from .env."""
+        """Accounts are made with: uv run python -m groceryassist.accounts"""
         # By address and not by name, or anyone could lock staff out by guessing.
-        stop_if_too_many(sign_ins, request.client.host if request.client else "unknown")
-        token = sign_in.token(form.username, form.password)
+        stop_if_too_many(sign_ins, address(request))
+        found = sign_in.with_password(form.username, form.password)
+        if found is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password.")
+        token, role = found
+        return Token(access_token=token, role=role)
+
+    @app.get("/v1/demo")
+    def demo() -> Demo:
+        """Can visitors try the store without an account?"""
+        return Demo(available=settings.demo_sign_in)
+
+    @app.post("/v1/demo")
+    def start_demo(request: Request) -> Token:
+        """Sign in as a made-up customer, without a password."""
+        if not settings.demo_sign_in:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "There is no demo here.")
+        stop_if_too_many(sign_ins, address(request))
+        token = sign_in.as_demo()
         if token is None:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong name or password.")
-        return Token(access_token=token, role="staff" if form.username == STAFF else "customer")
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
+        return Token(access_token=token, role="customer")
 
     @dataclass(frozen=True)
     class Turn:
@@ -277,8 +326,12 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         conversation_id: str
         history: list[Message]
 
-    def start_turn(body: ChatRequest, customer_id: Annotated[int, Depends(customer)]) -> Turn:
-        stop_if_too_many(messages, str(customer_id))
+    def start_turn(
+        body: ChatRequest,
+        customer_id: Annotated[int, Depends(customer)],
+        person: Annotated[str, Depends(counted_as)],
+    ) -> Turn:
+        stop_if_too_many(messages, person)
         conversation_id = body.conversation_id or str(uuid.uuid4())
         history: list[Message] = []
         if body.conversation_id:
@@ -303,7 +356,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
                     {"role": "assistant", "content": hide_personal_details(answer.text)},
                 ],
             )
-        except psycopg.OperationalError:
+        except psycopg.Error:
             # A refund may have been made, so the customer must still get the reply.
             logger.exception("chat not saved")
         return ChatReply(

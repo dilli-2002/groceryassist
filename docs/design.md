@@ -36,17 +36,16 @@ delivery changes. Staff repeat the same lookups and policy checks each time.
 | All refund rules | Checked in code, never by the AI |
 | Database access | Lookups use a read-only user; the refund tool's user can only add refunds; the API never uses the owner |
 | Staff decisions | Their database user can only approve or decline a waiting refund, never change its amount |
-| Misuse | 30 messages an hour for each customer, and 10 sign-in attempts every 15 minutes for each address |
+| Misuse | 30 messages an hour for each customer or demo visitor, and 10 sign-in attempts every 15 minutes for each address |
 | Personal details | Phone, email, card, Medicare and tax file numbers are hidden before the AI or our records see them |
 | Emergencies and threats | Fixed replies written by us, never by the AI |
 | Other AI apps | The MCP server only has lookups, for one fixed customer |
+| Sign-in | One password for each person, stored as an Argon2id hash; the API cannot change accounts |
 | Secrets | Kept in `.env` and GitHub Secrets |
 
 ## Open questions
 
 - Changing a delivery slot writes to the database, but the current plan says
   only the refund tool may write. Decide this before building the slot tool.
-- Limits, chats and sign-in work for one running copy of the API. More copies would need a
-  shared place for them, such as Redis or the database.
 - Sign-in attempts are counted by internet address. Behind a proxy, everyone could seem to
   share one address. Check this before putting it online.

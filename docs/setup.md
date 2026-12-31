@@ -206,7 +206,7 @@ lists `Damaged items` first.
 
 ## 13. Start the web API
 
-Fill in the last three lines of `.env`. This makes a random value:
+Fill in `SIGN_IN_SECRET` in `.env`. This makes a random value:
 
 ```bash
 openssl rand -hex 32
@@ -218,9 +218,15 @@ Then start it:
 uv run uvicorn --factory groceryassist.api:create_app
 ```
 
-Open <http://localhost:8000/docs> and choose **Authorize**. Sign in as a customer, such
-as `customer135@example.com`, with `TEST_CUSTOMER_PASSWORD`, or as `staff` with
-`STAFF_PASSWORD`. Leave the other boxes empty.
+Make accounts for a customer and a staff member. Each command asks for a new password:
+
+```bash
+uv run python -m groceryassist.accounts customer135@example.com
+uv run python -m groceryassist.accounts staff@example.com --staff
+```
+
+Open <http://localhost:8000/docs>, choose **Authorize** and sign in with one of them. Leave
+the other boxes empty. On the chat page, **Try the demo** needs no account.
 
 **Check:** <http://localhost:8000/v1/health> shows `{"status":"ok"}`.
 

@@ -1,6 +1,6 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
-import { type Session, signIn } from "./api";
+import { hasDemo, type Session, signIn, startDemo } from "./api";
 
 type Props = { notice: string; onSignedIn: (session: Session) => void };
 
@@ -9,23 +9,42 @@ export function SignIn({ notice, onSignedIn }: Props) {
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState(notice);
   const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState(false);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  // If this fails, the ordinary sign-in still works.
+  useEffect(() => void hasDemo().then(setDemo, () => {}), []);
+
+  async function enter(open: () => Promise<Session>) {
     setBusy(true);
     setProblem("");
     try {
-      onSignedIn(await signIn(name.trim(), password));
+      onSignedIn(await open());
     } catch (error) {
       setProblem((error as Error).message);
       setBusy(false);
     }
   }
 
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void enter(() => signIn(name.trim(), password));
+  }
+
   return (
     <form className="sign-in" onSubmit={submit}>
       <h2>Something wrong with your groceries?</h2>
-      <p>Sign in to ask about an order, a refund or a product.</p>
+      <p>Ask about an order, a refund or a product.</p>
+      {demo && (
+        <div className="demo">
+          <button type="button" disabled={busy} onClick={() => void enter(startDemo)}>
+            Try the demo
+          </button>
+          <p className="hint">
+            You become a made-up customer with a recent order. Other visitors may get the same one,
+            so do not share personal details.
+          </p>
+        </div>
+      )}
       <label>
         Email
         <input
@@ -52,13 +71,9 @@ export function SignIn({ notice, onSignedIn }: Props) {
       <p role="alert" className="problem">
         {problem}
       </p>
-      <button type="submit" disabled={busy}>
+      <button type="submit" className={demo ? "quiet" : ""} disabled={busy}>
         {busy ? "Signing in…" : "Sign in"}
       </button>
-      <p className="hint">
-        Try <code>customer135@example.com</code>, or <code>staff</code> to decide refunds. The test
-        passwords are in <code>.env</code>.
-      </p>
     </form>
   );
 }
