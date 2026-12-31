@@ -334,7 +334,7 @@ It takes two to three minutes and uses the free local model. This is the end of 
 
 ```text
 Test                                                Now   Before  Change
-Policy search: Right section in the top 5         21/24    22/24  -1
+Policy search: Right section in the top 5         21/24    21/24  same
 Policy answers: Right answer and source           11/12    11/12  same
 Policy answers: Said no policy covers it          12/12    12/12  same
 Messy messages: Right answer and source            5/12     5/12  same
