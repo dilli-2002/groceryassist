@@ -224,6 +224,7 @@ Then try it at <http://localhost:8000/docs>. It needs a
 | `GET /v1/refunds/waiting` | Staff | Lists the refunds that need a decision |
 | `POST /v1/refunds/{id}/decision` | Staff | Approves or declines one |
 | `GET /v1/health` | Everyone | Says if the API can reach the database |
+| `GET /v1/alive` | Everyone | Says if the API is running, without waking the database |
 
 - The customer comes from the signed token, so nobody can ask as someone else.
 - `refunds` lists what was really saved, whatever the AI's text says.

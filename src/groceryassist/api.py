@@ -186,7 +186,9 @@ def stop_if_too_many(limiter: Limiter, person: str) -> None:
         )
 
 
-def address(request: Request) -> str:
+def find_address(request: Request, header: str | None) -> str:
+    if header and (found := request.headers.get(header)):
+        return found
     return request.client.host if request.client else "unknown"
 
 
@@ -241,6 +243,10 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         version="1",
         description="AI customer support for a fictional online grocery store.",
     )
+
+    def address(request: Request) -> str:
+        return find_address(request, settings.address_header)
+
     bearer = OAuth2PasswordBearer(tokenUrl="/v1/sign-in")
 
     def signed_in(token: Annotated[str, Depends(bearer)]) -> User:
@@ -280,6 +286,11 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
 
     # These are ordinary functions, not async ones, because they wait for the database and
     # the AI. FastAPI runs them in threads, so one slow chat does not hold up the others.
+
+    @app.get("/v1/alive")
+    def alive() -> dict[str, str]:
+        """Is the API running? This leaves the database alone, so that it can sleep."""
+        return {"status": "ok"}
 
     @app.get("/v1/health")
     def health() -> dict[str, str]:

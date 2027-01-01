@@ -1,0 +1,52 @@
+# Gives the live demo new orders every night, because refunds must be asked for within 48
+# hours. It also runs when the tables, the policies or the search model change.
+name: Live demo data
+
+on:
+  schedule:
+    - cron: "17 14 * * *" # shortly after midnight in Melbourne
+  push:
+    branches: [main]
+    paths:
+      - db/migrations/**
+      - policies/**
+      - data_pipeline/**
+      - src/groceryassist/policy_search.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: # two at once would replace each other's data
+  group: ${{ github.workflow }}
+
+jobs:
+  refresh:
+    name: New orders
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_LOCKED: "1"
+      DATABASE_URL: ${{ secrets.LIVE_DATABASE_URL }}
+    steps:
+      - name: Is there a live demo?
+        id: demo
+        run: |
+          if [ -n "$DATABASE_URL" ]; then echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else echo "::notice::LIVE_DATABASE_URL is not set, so there is nothing to do."; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.demo.outputs.ready
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.demo.outputs.ready
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.demo.outputs.ready
+        with:
+          path: ~/.cache/huggingface
+          key: embedding-model-${{ hashFiles('src/groceryassist/policy_search.py') }}
+      - name: Replace the data
+        if: steps.demo.outputs.ready
+        run: |
+          cp .env.example .env # the other addresses are not used here
+          uv run --no-default-groups python -m data_pipeline.hosted --refresh

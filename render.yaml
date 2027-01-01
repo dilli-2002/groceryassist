@@ -1,0 +1,32 @@
+# The live demo on Render's free plan. See docs/setup.md, step 18.
+services:
+  - type: web
+    name: groceryassist
+    runtime: docker
+    plan: free
+    region: singapore # the closest one to Australia
+    branch: main
+    autoDeployTrigger: checksPass # never put a version online that fails its tests
+    # Not /v1/health: Render asks this all the time, and would keep the database awake until
+    # its free hours are gone.
+    healthCheckPath: /v1/alive
+    envVars:
+      - { key: PORT, value: "8000" }
+      - { key: ENVIRONMENT, value: production }
+      - { key: DEMO_SIGN_IN, value: "true" }
+      # Cloudflare sits in front of Render and always sets this one itself.
+      - { key: ADDRESS_HEADER, value: CF-Connecting-IP }
+      # There is no local model here.
+      - key: LLM_MODELS
+        value: '["groq/openai/gpt-oss-120b", "groq/qwen/qwen3.8-27b"]'
+      - key: LLM_CHECK_MODELS
+        value: '["groq/openai/gpt-oss-20b", "groq/qwen/qwen3.8-27b"]'
+      # The API never gets the owner's password, so it cannot use it by mistake.
+      - { key: DATABASE_URL, value: "postgresql://not-given-to-the-api@localhost/none" }
+      - { key: SIGN_IN_SECRET, generateValue: true }
+      # Render asks for these once. They are never in this file.
+      - { key: DATABASE_READONLY_URL, sync: false }
+      - { key: DATABASE_REFUNDS_URL, sync: false }
+      - { key: DATABASE_STAFF_URL, sync: false }
+      - { key: DATABASE_CHATS_URL, sync: false }
+      - { key: GROQ_API_KEY, sync: false }

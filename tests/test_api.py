@@ -12,6 +12,7 @@ import jwt
 import psycopg
 import pytest
 from alembic import command
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 from pydantic import PostgresDsn, SecretStr
@@ -460,3 +461,29 @@ def test_demo_is_a_customer_with_an_order(real: TestClient, database_url: str) -
 def test_demos_count_as_sign_ins(real: TestClient) -> None:
     codes = [real.post("/v1/demo").status_code for _ in range(SIGN_INS_PER_15_MINUTES + 1)]
     assert codes == [200] * SIGN_INS_PER_15_MINUTES + [429]
+
+
+def test_alive_does_not_touch_the_database(client: TestClient) -> None:
+    """The settings here have no working database, so touching it would fail."""
+    assert client.get("/v1/alive").json() == {"status": "ok"}
+    assert client.get("/v1/health").status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("header", "sent", "expected"),
+    [
+        (None, {"CF-Connecting-IP": "1.2.3.4"}, "testclient"),  # anyone can send a header
+        ("CF-Connecting-IP", {"CF-Connecting-IP": "1.2.3.4"}, "1.2.3.4"),
+        ("CF-Connecting-IP", {"X-Forwarded-For": "1.2.3.4"}, "testclient"),
+    ],
+)
+def test_the_visitors_address_comes_from_the_header_we_trust(
+    header: str | None, sent: dict[str, str], expected: str
+) -> None:
+    app = FastAPI()
+
+    @app.get("/")
+    def show(request: Request) -> str:
+        return api.find_address(request, header)
+
+    assert TestClient(app).get("/", headers=sent).json() == expected
