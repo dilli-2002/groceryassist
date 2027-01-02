@@ -130,6 +130,21 @@ before the agent could request refunds:
 Twelve messages is a small test, so this does not mean it is always right. The local
 model is a last resort: it invented delivery times that are not in our policies.
 
+### One agent or a team?
+
+There is also a team: a supervisor reads the message and chooses from three specialists, for
+orders and products, refunds, and policies. Only the refund specialist can request a refund.
+
+On messages that ask for several things, one agent answered 6 of 7 completely and the team 7 of
+7. But the team repeated itself and needs more of the free limits, so one agent is the default.
+[ADR 0008](docs/adr/0008-answer-with-one-agent-by-default.md) has the details. To try the team:
+
+```bash
+SEVERAL_AGENTS=true uv run python -m groceryassist.agent --customer 135 \
+  "how much is oat milk, and until when can I cancel an order?"
+uv run python -m evals.agent mixed_choose --several-agents --pause 60
+```
+
 ## Refunds
 
 The AI passes on what the customer asked for. [Ordinary code](src/groceryassist/refunds.py)

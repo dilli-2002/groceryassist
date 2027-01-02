@@ -15,6 +15,7 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A supervisor with specialist agents, off by default: `SEVERAL_AGENTS=true`
 - "Try the demo" signs visitors in as a made-up customer
 - A live demo: <https://groceryassist.onrender.com>
 - Terraform code for AWS: a store file in S3 is checked and loaded by Lambda

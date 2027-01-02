@@ -46,6 +46,8 @@ class Settings(BaseSettings):
         "groq/qwen/qwen3.8-27b",
         "ollama_chat/llama3.2:3b",
     ]
+    # A supervisor and specialists answer, instead of one agent with every tool.
+    several_agents: bool = False
     llm_timeout_seconds: float = Field(default=30, gt=0)  # for one model call
     reply_timeout_seconds: float = Field(default=60, gt=0)  # for all calls of one reply
     gemini_api_key: SecretStr | None = None
