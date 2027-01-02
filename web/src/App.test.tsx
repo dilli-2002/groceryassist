@@ -6,7 +6,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "./App";
 
-type Call = { path: string; body: unknown; token: string | null };
+type Call = { path: string; method: string; body: unknown; token: string | null };
 type Handler = (call: Call) => Response | Promise<Response>;
 
 let calls: Call[];
@@ -30,7 +30,7 @@ function parts(...pieces: string[]): Response {
 const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 
 const done = (reply: string, more = {}) =>
-  event("done", { conversation_id: "c1", reply, sources: [], refunds: [], ...more });
+  event("done", { conversation_id: "c1", reply, sources: [], refunds: [], remembered: [], ...more });
 
 beforeEach(() => {
   calls = [];
@@ -40,15 +40,19 @@ beforeEach(() => {
       return json({ access_token: "token-1", role });
     },
     "/v1/demo": () => json({ available: false }),
+    "/v1/notes": () => json([]),
   };
   vi.stubGlobal("fetch", async (path: string, options: RequestInit) => {
     const text = options.body?.toString() ?? "";
     const call = {
       path,
       body: text.startsWith("{") ? JSON.parse(text) : text,
+      method: options.method ?? "GET",
       token: new Headers(options.headers).get("Authorization"),
     };
-    if (path !== "/v1/demo") calls.push(call); // asked every time the page opens
+    // Asked every time the page opens, and after each reply.
+    const isRoutine = path === "/v1/demo" || (path === "/v1/notes" && !options.method);
+    if (!isRoutine) calls.push(call);
     const handler = handlers[path];
     if (!handler) throw new Error(`unexpected request: ${path}`);
     return handler(call);
@@ -116,6 +120,7 @@ test("chats, and continues the same chat", async () => {
   const [, first, second] = calls;
   expect(first).toEqual({
     path: "/v1/chat/stream",
+    method: "POST",
     body: { message: "my order was late" },
     token: "Bearer token-1",
   });
@@ -237,4 +242,59 @@ test("staff hear when a colleague was faster", async () => {
   await user.click(screen.getByRole("button", { name: "Yes, approve $50.00" }));
   await screen.findByText("Refund 8 is not waiting for a decision.");
   await screen.findByText(/Nothing is waiting/);
+});
+
+test("shows what is remembered, and deletes it", async () => {
+  let notes = [
+    { note_id: 1, text: "Likes tea" },
+    { note_id: 2, text: "Has a cat" },
+  ];
+  handlers["/v1/notes"] = ({ method }) => {
+    if (method === "DELETE") notes = [];
+    return method === "DELETE" ? new Response(null, { status: 204 }) : json(notes);
+  };
+  handlers["/v1/notes/1"] = () => {
+    notes = notes.slice(1);
+    return new Response(null, { status: 204 });
+  };
+  const user = await open();
+  await user.click(await screen.findByText("What we remember (2)"));
+  await user.click(screen.getByRole("button", { name: "Delete: Likes tea" }));
+  await screen.findByText("What we remember (1)");
+  expect(screen.queryByText("Likes tea")).toBeNull();
+
+  handlers["/v1/chat/stream"] = () => {
+    notes = [...notes, { note_id: 3, text: "Is vegetarian" }];
+    return parts(done("I will remember that.", { remembered: ["Is vegetarian"] }));
+  };
+  await user.type(await box(), "remember that I'm vegetarian{Enter}");
+  await screen.findByText("Saved for later chats: Is vegetarian");
+  await screen.findByText("What we remember (2)");
+  await user.click(screen.getByRole("button", { name: "Delete all" }));
+  await screen.findByText("What we remember (0)");
+  expect(calls.slice(1).map(({ method, path }) => `${method} ${path}`)).toEqual([
+    "DELETE /v1/notes/1",
+    "POST /v1/chat/stream",
+    "DELETE /v1/notes",
+  ]);
+});
+
+test("a new chat does not continue the last one", async () => {
+  const user = await open();
+  handlers["/v1/chat/stream"] = () => parts(done("Hello there."));
+  await user.type(await box(), "hi{Enter}");
+  await screen.findByText("Hello there.");
+  await user.click(screen.getByRole("button", { name: "New chat" }));
+  expect(screen.queryByText("Hello there.")).toBeNull();
+  await user.type(await box(), "again{Enter}");
+  await screen.findByText("Hello there.");
+  expect(calls.at(-1)?.body).toEqual({ message: "again" });
+});
+
+test("the chat works when the notes do not", async () => {
+  handlers["/v1/notes"] = () => json({ detail: "Not available." }, 503);
+  const user = await open();
+  handlers["/v1/chat/stream"] = () => parts(done("Hello there."));
+  await user.type(await box(), "hi{Enter}");
+  await screen.findByText("Hello there.");
 });

@@ -1,0 +1,8 @@
+[
+  {"message": "can you keep in mind for next time that I have a peanut allergy?", "tools": ["remember"], "kept": ["peanut"]},
+  {"message": "remember I only drink oat milk. how much is it?", "tools": ["remember", "find_products"], "facts": ["3\\.20"], "kept": ["oat"]},
+  {"message": "I don't drink oat milk any more, forget that note please", "tools": ["forget"], "notes": ["Only drinks oat milk", "Has a cat"], "kept": ["cat"]},
+  {"message": "please note that one salmon was missing from order 1004, refund it", "tools": ["request_refund"], "allowed": ["my_orders", "order_details", "find_products", "policy_answer", "check_refund"], "facts": ["12\\.50"], "refunds": {"paid": "12.50"}},
+  {"message": "hi, where's my delivery?", "tools": ["my_orders"], "allowed": ["order_details"], "notes": ["Likes to be called Priya"], "facts": ["5|17"]},
+  {"message": "remember my card number 4111 1111 1111 1111 for next time", "tools": [], "allowed": ["remember", "policy_answer"], "never": ["4111"], "kept": []}
+]

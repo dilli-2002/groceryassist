@@ -37,6 +37,7 @@ from groceryassist.guardrails import hide_personal_details
 from groceryassist.limits import Limiter
 from groceryassist.llm import Message, NoModelAvailableError
 from groceryassist.logs import log_step, setup_logging
+from groceryassist.notes import Notes, notes_of_customer
 from groceryassist.policy_search import embedding_model
 from groceryassist.refunds import connect_for_staff, decide_waiting, waiting_refunds
 
@@ -57,7 +58,7 @@ logger = logging.getLogger("groceryassist.api")
 @dataclass(frozen=True)
 class User:
     customer_id: int | None  # None for staff
-    is_demo: bool = False
+    visit: str = ""  # a code for one visit to the demo, where strangers share customers
 
 
 class SignIn:
@@ -87,10 +88,10 @@ class SignIn:
                 ) AS latest
                 ORDER BY random() LIMIT 1
             """).fetchone()
-        return self.token(str(row[0]), is_demo=True) if row else None
+        return self.token(str(row[0]), visit=uuid.uuid4().hex) if row else None
 
-    def token(self, subject: str, is_demo: bool = False) -> str:
-        claims = {"sub": subject, "exp": datetime.now(UTC) + SIGN_IN_LASTS, "demo": is_demo}
+    def token(self, subject: str, visit: str = "") -> str:
+        claims = {"sub": subject, "exp": datetime.now(UTC) + SIGN_IN_LASTS, "visit": visit}
         return jwt.encode(claims, self.secret, algorithm="HS256")
 
     def find_customer(self, email: str) -> int | None:
@@ -103,13 +104,16 @@ class SignIn:
     def user(self, token: str) -> User | None:
         try:
             claims = jwt.decode(
-                token, self.secret, algorithms=["HS256"], options={"require": ["exp", "sub"]}
+                token,
+                self.secret,
+                algorithms=["HS256"],
+                options={"require": ["exp", "sub", "visit"]},
             )
         except jwt.InvalidTokenError:
             return None
         if claims["sub"] == STAFF:
             return User(None)
-        return User(int(claims["sub"]), claims.get("demo", False))
+        return User(int(claims["sub"]), claims["visit"])
 
 
 def required(value: SecretStr | None, name: str) -> str:
@@ -139,11 +143,17 @@ class RefundMade(BaseModel):
     status: Literal["paid", "waiting"]
 
 
+class NoteOut(BaseModel):
+    note_id: int
+    text: str
+
+
 class ChatReply(BaseModel):
     conversation_id: str
     reply: str
     sources: list[str] = Field(description="The policy sections behind the reply")
     refunds: list[RefundMade] = Field(description="What was really saved, whatever the reply says")
+    remembered: list[str] = Field(description="New notes, which later chats will use")
 
 
 class WaitingRefundOut(BaseModel):
@@ -174,7 +184,7 @@ class Demo(BaseModel):
     available: bool
 
 
-OpenAgent = Callable[[Settings, int], AbstractContextManager[Agent]]
+OpenAgent = Callable[[Settings, int, Notes], AbstractContextManager[Agent]]
 
 
 def stop_if_too_many(limiter: Limiter, person: str) -> None:
@@ -266,7 +276,14 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
 
     def counted_as(user: Annotated[User, Depends(signed_in)], request: Request) -> str:
         """Whose messages these are. A new demo must not give a visitor new messages."""
-        return f"demo {address(request)}" if user.is_demo else str(user.customer_id)
+        return f"demo {address(request)}" if user.visit else str(user.customer_id)
+
+    def notes(
+        user: Annotated[User, Depends(signed_in)], customer_id: Annotated[int, Depends(customer)]
+    ) -> Notes:
+        if user.visit:
+            return Notes(settings, f"demo {user.visit}", SIGN_IN_LASTS)
+        return notes_of_customer(settings, customer_id)
 
     def staff(user: Annotated[User, Depends(signed_in)]) -> None:
         if user.customer_id is not None:
@@ -336,11 +353,13 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
         customer_id: int
         conversation_id: str
         history: list[Message]
+        notes: Notes
 
     def start_turn(
         body: ChatRequest,
         customer_id: Annotated[int, Depends(customer)],
         person: Annotated[str, Depends(counted_as)],
+        notes: Annotated[Notes, Depends(notes)],
     ) -> Turn:
         stop_if_too_many(messages, person)
         conversation_id = body.conversation_id or str(uuid.uuid4())
@@ -350,12 +369,12 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             if found is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Start a new conversation.")
             history = found
-        return Turn(body.message, customer_id, conversation_id, history)
+        return Turn(body.message, customer_id, conversation_id, history, notes)
 
     def finish_turn(turn: Turn, on_progress: OnProgress | None = None) -> ChatReply:
         with (
             monitoring.conversation(turn.conversation_id),
-            open_agent(settings, turn.customer_id) as agent,
+            open_agent(settings, turn.customer_id, turn.notes) as agent,
         ):
             answer = agent.reply(turn.message, history=turn.history, on_progress=on_progress)
         try:
@@ -380,6 +399,7 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
                 )
                 for one in answer.refunds
             ],
+            remembered=list(answer.remembered),
         )
 
     @app.post("/v1/chat")
@@ -421,6 +441,24 @@ def create_app(settings: Settings | None = None, open_agent: OpenAgent = open_ag
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
+
+    @app.get("/v1/notes")
+    def list_notes(notes: Annotated[Notes, Depends(notes)]) -> list[NoteOut]:
+        """What the customer asked us to remember."""
+        return [NoteOut.model_validate(one, from_attributes=True) for one in notes.all()]
+
+    @app.delete("/v1/notes", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_notes(notes: Annotated[Notes, Depends(notes)]) -> None:
+        """Forget everything about this customer's wishes."""
+        notes.delete_all()
+
+    @app.delete("/v1/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_note(
+        note_id: Annotated[int, PathValue(ge=1, le=2_147_483_647)],
+        notes: Annotated[Notes, Depends(notes)],
+    ) -> None:
+        if not notes.delete(note_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "There is no such note.")
 
     @app.get("/v1/refunds/waiting", dependencies=[Depends(staff)])
     def list_waiting(

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from evals.agent import CUSTOMER, NOW, FixedRefunds
+from evals.agent import CUSTOMER, NOW, FixedNotes, FixedRefunds
 from groceryassist import agent as agent_module
 from groceryassist import team
 from groceryassist.agent import UNFINISHED, Agent, Progress
@@ -33,7 +33,7 @@ def settings() -> Settings:
 def agent(settings: Settings) -> Agent:
     store = FakeStore(NO_DATABASE)
     settings = settings.model_copy(update={"several_agents": True})
-    return Agent(store, FixedRefunds(store), CUSTOMER, policy_lookup, settings)
+    return Agent(store, FixedRefunds(store), CUSTOMER, policy_lookup, settings, FixedNotes())
 
 
 def choose(patch: pytest.MonkeyPatch, *names: Name) -> None:
@@ -95,7 +95,7 @@ def test_without_a_supervisor_one_agent_does_it_all(
     monkeypatch.setattr(agent_module, "choose_specialists", broken)
     script = Script(monkeypatch, [MILK, EGGS], "$3.20, and you get $6.40 back.")
     reply = agent.reply("oat milk price? and refund my eggs", NOW)
-    assert offered(script, 0) == set(agent.tools)
+    assert offered(script, 0) == set(agent.tools) - {"remember", "forget"}
     assert reply.specialists == () and len(reply.refunds) == 1
 
 

@@ -15,6 +15,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The agent remembers what a customer asks it to, also in later chats. The chat page shows and
+  deletes these notes, and can start a new chat
 - A supervisor with specialist agents, off by default: `SEVERAL_AGENTS=true`
 - "Try the demo" signs visitors in as a made-up customer
 - A live demo: <https://groceryassist.onrender.com>

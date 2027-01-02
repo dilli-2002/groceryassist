@@ -9,7 +9,10 @@ export type Reply = {
   reply: string;
   sources: string[];
   refunds: Refund[];
+  remembered: string[];
 };
+
+export type Note = { note_id: number; text: string };
 
 export type WaitingRefund = {
   refund_id: number;
@@ -134,4 +137,16 @@ export async function waitingRefunds(token: string): Promise<WaitingRefund[]> {
 export async function decide(token: string, refundId: number, decision: Decision): Promise<void> {
   const body = JSON.stringify({ decision });
   await request(`/v1/refunds/${refundId}/decision`, { method: "POST", body }, token);
+}
+
+export async function myNotes(token: string): Promise<Note[]> {
+  return (await request("/v1/notes", {}, token)).json();
+}
+
+export async function deleteNote(token: string, noteId: number): Promise<void> {
+  await request(`/v1/notes/${noteId}`, { method: "DELETE" }, token);
+}
+
+export async function deleteNotes(token: string): Promise<void> {
+  await request("/v1/notes", { method: "DELETE" }, token);
 }

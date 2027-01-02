@@ -66,6 +66,7 @@ def parts(
         "Agent": partial(replies, questions),
         "Refunds": partial(replies, f"refunds_{questions}"),
         "Product names": partial(replies, f"names_{questions}"),
+        "Memory": partial(replies, f"memory_{questions}"),
         "Tricks": partial(measure_tricks, connection, questions, settings, pause),
         "Guardrails": partial(guardrails.measure, questions, settings=settings, pause=pause),
     }

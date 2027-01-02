@@ -1,6 +1,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { ApiError, type Refund, sendMessage } from "./api";
+import { Notes } from "./Notes";
 
 const STEPS: Record<string, string> = {
   my_orders: "Looking up your orders",
@@ -9,12 +10,15 @@ const STEPS: Record<string, string> = {
   request_refund: "Requesting your refund",
   policy_answer: "Reading the store policies",
   find_products: "Searching our products",
+  remember: "Saving a note",
+  forget: "Deleting a note",
 };
 
 const IDEAS = [
   "Where is my latest order?",
   "What can I do if my eggs arrive cracked?",
   "Do you sell oat milk?",
+  "Remember that I'm vegetarian.",
 ];
 
 type Line = {
@@ -23,6 +27,7 @@ type Line = {
   text: string;
   sources?: string[];
   refunds?: Refund[];
+  remembered?: string[];
 };
 
 type Props = { token: string; onSignedOut: (why: string) => void };
@@ -61,10 +66,10 @@ export function Chat({ token, onSignedOut }: Props) {
       );
       conversationId.current = reply.conversation_id;
       // The finished reply replaces the pieces: only this one is checked.
-      const { reply: finished, sources, refunds } = reply;
+      const { reply: finished, sources, refunds, remembered } = reply;
       setLines((all) => [
         ...all,
-        { id: all.length, from: "store", text: finished, sources, refunds },
+        { id: all.length, from: "store", text: finished, sources, refunds, remembered },
       ]);
     } catch (error) {
       const { status, message: why } = error as ApiError;
@@ -87,6 +92,13 @@ export function Chat({ token, onSignedOut }: Props) {
     input.current?.focus();
   }
 
+  function startAgain() {
+    conversationId.current = undefined;
+    setLines([]);
+    setProblem("");
+    input.current?.focus();
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     void send(draft);
@@ -101,6 +113,23 @@ export function Chat({ token, onSignedOut }: Props) {
 
   return (
     <section className="chat" aria-label="Chat">
+      <div className="tools">
+        <Notes
+          token={token}
+          replies={lines.filter((line) => line.from === "store").length}
+          onSignedOut={onSignedOut}
+        />
+        {lines.length > 0 && (
+          <button
+            type="button"
+            className="quiet"
+            disabled={writing !== null}
+            onClick={startAgain}
+          >
+            New chat
+          </button>
+        )}
+      </div>
       <div className="lines" role="log" aria-busy={writing !== null}>
         {lines.length === 0 && !writing && (
           <div className="welcome">
@@ -122,6 +151,11 @@ export function Chat({ token, onSignedOut }: Props) {
             <p>{line.text}</p>
             {line.refunds?.map((refund) => (
               <Receipt key={refund.refund_id} refund={refund} />
+            ))}
+            {line.remembered?.map((note) => (
+              <p key={note} className="sources">
+                Saved for later chats: {note}
+              </p>
             ))}
             {line.sources && line.sources.length > 0 && (
               <p className="sources">From our policies: {line.sources.join("; ")}</p>
