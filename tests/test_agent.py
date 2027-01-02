@@ -544,3 +544,9 @@ def test_customers_share_the_policy_memory(monkeypatch: pytest.MonkeyPatch) -> N
 def test_average_use_of_a_reply() -> None:
     result = Result({}, replies=[Use(2, 1000, 1.0), Use(3, 2500, 2.0)])
     assert result.average_use() == "2.5 model calls, 1,750 tokens, 1.5 seconds"
+
+
+@pytest.mark.parametrize("time", ["7am", "7\u202fam", "7 a.m"])
+def test_marking_allows_other_ways_to_write_a_time(time: str) -> None:
+    reply = AgentReply(f"It starts at {time}.", (), (), ("fake",))
+    assert agent_eval.right_answer(Question("first slot?", [], facts=["7 ?am"]), reply)

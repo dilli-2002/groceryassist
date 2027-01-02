@@ -1,5 +1,5 @@
 [
-  {"message": "refund the cracked eggs in order 1002 please, and until when could I have cancelled it?", "tools": ["request_refund", "policy_answer"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["6\\.40", "10 ?p\\.?m"], "refunds": {"paid": "6.40"}},
+  {"message": "refund the cracked eggs in order 1002 please, and until when could I have cancelled it?", "tools": ["request_refund", "policy_answer"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["6\\.40", "10 ?pm"], "refunds": {"paid": "6.40"}},
   {"message": "how much is oat milk, and when is my next delivery?", "tools": ["find_products", "my_orders|order_details"], "facts": ["3\\.20", "5|17"]},
   {"message": "what did I buy in order 1003, and how much do you charge for delivery?", "tools": ["order_details", "policy_answer"], "allowed": ["my_orders"], "facts": ["bananas", "free"]},
   {"message": "one salmon was missing from order 1004, refund it. also do you sell yogurt?", "tools": ["request_refund", "find_products"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["12\\.50", "6\\.00"], "refunds": {"paid": "12.50"}},

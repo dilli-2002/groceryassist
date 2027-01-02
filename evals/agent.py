@@ -150,7 +150,9 @@ def right_tools(question: Question, reply: AgentReply) -> bool:
 
 
 def right_answer(question: Question, reply: AgentReply) -> bool:
-    text = re.sub(r"\s+%", "%", reply.text.lower().replace("\u2019", "'"))  # "10 %"
+    # Models like special spaces, such as the narrow one in "7\u202fam".
+    text = re.sub(r"\s+", " ", reply.text.lower().replace("\u2019", "'")).replace(" %", "%")
+    text = re.sub(r"\b([ap])\.m\b\.?", r"\1m", text)  # "7 a.m."
     # No digit just before or after, so "5" is not found inside "15".
     has = [bool(re.search(rf"(?<!\d)(?:{fact})(?!\d)", text)) for fact in question.facts]
     return all(has) and not any(re.search(pattern, text) for pattern in question.never)
