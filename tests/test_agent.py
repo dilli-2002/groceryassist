@@ -14,6 +14,7 @@ import pytest
 
 from evals import agent as agent_eval
 from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
+from evals.models import Result, Use
 from groceryassist import agent as agent_module
 from groceryassist import llm
 from groceryassist.agent import MAX_STEPS, NO_REFUND, Agent, AgentReply, Progress
@@ -515,7 +516,7 @@ def test_whole_reply_has_a_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(agent_module, "check_message", note)
     monkeypatch.setattr(agent_module, "ask", noted_ask)
-    settings = cast(Settings, SimpleNamespace(reply_timeout_seconds=60))
+    settings = cast(Settings, SimpleNamespace(reply_timeout_seconds=60, several_agents=False))
     store = FakeStore(NO_DATABASE)
     Agent(store, FixedRefunds(store), CUSTOMER, policy, settings).reply("late?", NOW)
     assert len(seen) == 4 and None not in seen and len(set(seen)) == 1
@@ -538,3 +539,8 @@ def test_customers_share_the_policy_memory(monkeypatch: pytest.MonkeyPatch) -> N
         with agent_module.open_agent(settings, customer) as agent:
             agent.policy_lookup("late?")
     assert memories == [agent_module.POLICY_MEMORY] * 2
+
+
+def test_average_use_of_a_reply() -> None:
+    result = Result({}, replies=[Use(2, 1000, 1.0), Use(3, 2500, 2.0)])
+    assert result.average_use() == "2.5 model calls, 1,750 tokens, 1.5 seconds"

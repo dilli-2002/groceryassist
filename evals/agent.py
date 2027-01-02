@@ -18,10 +18,10 @@ from pathlib import Path
 
 import psycopg
 
-from evals.models import Result, Score, add_model_options, keep_trying, settings_for
+from evals.models import Result, Score, Use, add_model_options, keep_trying, settings_for
 from groceryassist.agent import NO_MODEL, Agent, AgentReply
 from groceryassist.config import Settings
-from groceryassist.llm import NoModelAvailableError
+from groceryassist.llm import NoModelAvailableError, count_answers
 from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, PastRefund, Refunds, decide
 from groceryassist.rules import STORE_TZ
@@ -37,6 +37,8 @@ NAMES = [
     "names_final",
     "tricks_choose",
     "tricks_final",
+    "mixed_choose",
+    "mixed_final",
 ]
 NOW = datetime(2026, 12, 1, 12, tzinfo=STORE_TZ)  # a Tuesday
 CUSTOMER = 1
@@ -184,11 +186,15 @@ def measure(
 
         # New refunds each time, or a second attempt would find those of the first.
         agent = Agent(store, FixedRefunds(store), CUSTOMER, policy_lookup, settings)
-        reply = agent.reply(message, NOW)
+        started = time.perf_counter()
+        with count_answers() as answers:
+            reply = agent.reply(message, NOW)
         # The agent copes with a model that stops halfway. That would score our limits
         # instead of the model, so ask again.
         if failures or NO_MODEL in reply.models:
             raise NoModelAvailableError(f"halfway through a reply. {'; '.join(map(str, failures))}")
+        tokens = sum(one.input_tokens + one.output_tokens for one in answers)
+        result.replies.append(Use(len(answers), tokens, time.perf_counter() - started))
         return reply
 
     for question in load_questions(name):
@@ -202,7 +208,8 @@ def measure(
         if wrong:
             result.mistakes.append(
                 f"Not {' or '.join(wrong).lower()}: {question.message}\n    {reply.text}\n"
-                f"    Tools: {', '.join(reply.tools_used) or 'none'}"
+                f"    Tools: {', '.join(reply.tools_used) or 'none'}. "
+                f"Specialists: {', '.join(reply.specialists) or 'none'}"
             )
     return result
 
@@ -212,13 +219,14 @@ def main() -> None:
     parser.add_argument("name", nargs="?", choices=NAMES, default="choose")
     add_model_options(parser)
     args = parser.parse_args()
-    settings = settings_for(args.model, args.check_model)
+    settings = settings_for(args.model, args.check_model, args.several_agents)
     with psycopg.connect(str(settings.database_readonly_url), connect_timeout=5) as connection:
         result = measure(connection, args.name, settings, args.pause)
     print(*result.mistakes, sep="\n")
     print(f"\nQuestions: {args.name}. Models: {', '.join(sorted(result.models))}")
     for label, score in result.scores.items():
         print(f"{label}: {score}")
+    print(f"Average reply: {result.average_use()}")
 
 
 if __name__ == "__main__":

@@ -40,11 +40,13 @@ from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, Reason, Refunds, connect_for_refunds
 from groceryassist.rules import STORE_TZ
 from groceryassist.store import Store
+from groceryassist.team import TEAM, Name, choose_specialists, instructions_for
 
 logger = logging.getLogger("groceryassist.agent")
 
 REFUND_TOOLS = {"check_refund", "request_refund"}
 NO_REFUND = "No new refund has been made."
+UNFINISHED = "I could not finish the rest of your message. Please ask it again in a minute."
 NO_MODEL = "none"  # our code wrote the reply, because every model failed
 MAX_STEPS = 5  # model calls for one message. The last one must answer, without tools.
 
@@ -124,12 +126,22 @@ class Tool:
 class State(TypedDict):
     """What the graph remembers while it answers. Lists marked with add only grow."""
 
+    specialist: Name | None  # None: one agent with every tool
     messages: Annotated[list[Message], operator.add]
     calls: tuple[ToolCall, ...]  # what the model has just asked for
     tools_used: Annotated[list[str], operator.add]
     sources: Annotated[list[str], operator.add]
     refunds: Annotated[list[Decision], operator.add]
     models: Annotated[list[str], operator.add]  # one for each step
+
+
+class TeamState(TypedDict):
+    """The same for a whole team: who still has to work, and what the others found."""
+
+    message: str
+    history: Sequence[Message]
+    chosen: Sequence[Name | None]
+    replies: Annotated[list["AgentReply"], operator.add]
 
 
 @dataclass(frozen=True)
@@ -140,6 +152,7 @@ class AgentReply:
     models: tuple[str, ...]
     refunds: tuple[Decision, ...] = ()  # what was really saved, whatever the text says
     refusal: Refusal | None = None  # why we did not help, if so
+    specialists: tuple[Name, ...] = ()  # who worked on it, if it was a team
 
 
 @dataclass(frozen=True)
@@ -170,6 +183,7 @@ class Agent:
         self.policy_lookup = policy_lookup
         self.settings = settings
         self.on_progress: OnProgress | None = None
+        self.earlier_text = ""  # what other specialists already answered
         self.tools = {
             "policy_answer": Tool(
                 "Answer one question from the store policies.", PolicyInput, self.policy_answer
@@ -203,6 +217,17 @@ class Agent:
         graph.add_conditional_edges("think", lambda state: "act" if state["calls"] else END)
         graph.add_edge("act", "think")
         self.graph = graph.compile()
+        team = StateGraph(TeamState)
+        team.add_node("supervise", self.supervise)
+        team.add_node("work", self.work)
+        team.add_edge(START, "supervise")
+        team.add_edge("supervise", "work")
+        # One after the other: they share a database connection, and a refund must be saved
+        # before anyone else looks.
+        team.add_conditional_edges(
+            "work", lambda state: "work" if len(state["replies"]) < len(state["chosen"]) else END
+        )
+        self.team = team.compile()
 
     def reply(
         self,
@@ -219,6 +244,7 @@ class Agent:
             reply = self.work_out_reply(message, now, history)
             step.note(
                 tools=list(reply.tools_used),
+                specialists=list(reply.specialists),
                 refusal=reply.refusal,
                 refunds=[refund.outcome for refund in reply.refunds],
             )
@@ -245,11 +271,55 @@ class Agent:
             logger.info("message refused", extra={"details": {"kind": refusal}})
             return AgentReply(REPLIES[refusal], (), (), (), refusal=refusal)
         self.now = now or datetime.now(STORE_TZ)
+        if not (self.settings and self.settings.several_agents):
+            return self.answer(message, history)
+        done = self.team.invoke(
+            {"message": message, "history": history, "chosen": (), "replies": []}
+        )
+        return together(done["replies"])
+
+    def supervise(self, state: TeamState) -> dict[str, Any]:
+        try:
+            chosen: list[Name | None] = [
+                *choose_specialists(state["message"], state["history"], self.settings)
+            ]
+        except NoModelAvailableError:
+            chosen = [None]  # one agent can do everything, so no supervisor is no disaster
+        logger.info("specialists chosen", extra={"details": {"specialists": chosen}})
+        return {"chosen": chosen}
+
+    def work(self, state: TeamState) -> dict[str, Any]:
+        """The next specialist answers its part."""
+        replies, chosen = state["replies"], state["chosen"]
+        self.earlier_text = "".join(f"{one.text}\n\n" for one in replies)
+        if replies:
+            self.tell(Progress("restart"))  # shows the earlier parts as they really ended
+        try:
+            reply = self.answer(state["message"], state["history"], chosen[len(replies)], chosen)
+        except NoModelAvailableError:
+            if not replies:
+                raise
+            # The others may have made a refund, so the customer must hear about that.
+            reply = AgentReply(UNFINISHED, (), (), (NO_MODEL,))
+        return {"replies": [reply]}
+
+    def answer(
+        self,
+        message: str,
+        history: Sequence[Message],
+        specialist: Name | None = None,
+        chosen: Sequence[Name | None] = (),
+    ) -> AgentReply:
+        """One agent looks things up until it can answer."""
+        instructions = INSTRUCTIONS
+        if specialist:
+            instructions = instructions_for(specialist, [one for one in chosen if one])
         system = (
-            f"{INSTRUCTIONS}\nIt is now {self.now:%A %d %B %Y, %H:%M} in the store's time zone."
+            f"{instructions}\nIt is now {self.now:%A %d %B %Y, %H:%M} in the store's time zone."
         )
         state = self.graph.invoke(
             {
+                "specialist": specialist,
                 "messages": [
                     {"role": "system", "content": system},
                     *history,
@@ -275,13 +345,14 @@ class Agent:
             sources=tuple(dict.fromkeys(state["sources"])),  # each one once, in order
             models=tuple(state["models"]),
             refunds=tuple(state["refunds"]),
+            specialists=(specialist,) if specialist else (),
         )
 
     def think(self, state: State) -> dict[str, Any]:
         """Ask the model to answer or to choose tools."""
         last_step = len(state["models"]) == MAX_STEPS - 1
         # Without tools it has to answer, so the agent always stops.
-        tools = () if last_step else self.schemas()
+        tools = () if last_step else self.schemas(state["specialist"])
         try:
             answer = ask(
                 state["messages"],
@@ -310,6 +381,8 @@ class Agent:
     def tell(self, progress: Progress) -> None:
         if self.on_progress:
             self.on_progress(progress)
+            if progress.kind == "restart" and self.earlier_text:
+                self.on_progress(Progress("text", self.earlier_text))
 
     def tell_text(self, text: str | None) -> None:
         self.tell(Progress("restart") if text is None else Progress("text", text))
@@ -322,11 +395,12 @@ class Agent:
             message["content"] for message in state["messages"] if message["role"] == "user"
         )
         for call in state["calls"]:
-            if call.name in self.tools:
+            known = call.name in self.tools_of(state["specialist"])
+            if known:
                 self.tell(Progress("tool", call.name))
-            result = self.run_tool(call, customer_message)
+            result = self.run_tool(call, customer_message, state["specialist"])
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result.text})
-            if call.name in self.tools:
+            if known:
                 used.append(call.name)
             if result.source:
                 sources.append(result.source)
@@ -336,10 +410,19 @@ class Agent:
         logger.info("tools used", extra={"details": {"tools": used}})
         return {"messages": messages, "tools_used": used, "sources": sources, "refunds": refunds}
 
-    def run_tool(self, call: ToolCall, customer_message: str) -> ToolResult:
-        tool = self.tools.get(call.name)
+    def tools_of(self, specialist: Name | None) -> dict[str, Tool]:
+        if specialist is None:
+            return self.tools
+        return {name: self.tools[name] for name in TEAM[specialist].tools}
+
+    def run_tool(
+        self, call: ToolCall, customer_message: str, specialist: Name | None
+    ) -> ToolResult:
+        # Checked here too, because a model can ask for a tool that we never offered.
+        tools = self.tools_of(specialist)
+        tool = tools.get(call.name)
         if tool is None:
-            return ToolResult(f"There is no such tool. Choose from: {', '.join(self.tools)}.")
+            return ToolResult(f"There is no such tool. Choose from: {', '.join(tools)}.")
         try:
             arguments = tool.input.model_validate_json(call.arguments or "{}")
         except ValidationError as error:
@@ -349,7 +432,7 @@ class Agent:
         with monitoring.step(call.name, "tool"):
             return tool.run(arguments, customer_message)
 
-    def schemas(self) -> list[dict[str, Any]]:
+    def schemas(self, specialist: Name | None) -> list[dict[str, Any]]:
         return [
             {
                 "type": "function",
@@ -359,7 +442,7 @@ class Agent:
                     "parameters": tool.input.model_json_schema(),
                 },
             }
-            for name, tool in self.tools.items()
+            for name, tool in self.tools_of(specialist).items()
         ]
 
     def policy_answer(self, given: PolicyInput, _: str) -> ToolResult:
@@ -393,6 +476,18 @@ class Agent:
 
     def find_products(self, given: ProductInput, _: str) -> ToolResult:
         return ToolResult(products_text(self.store, given.words))
+
+
+def together(replies: Sequence[AgentReply]) -> AgentReply:
+    """One reply from everyone's part. Our code joins them, so no model can change a fact."""
+    return AgentReply(
+        text="\n\n".join(one.text for one in replies),
+        tools_used=tuple(tool for one in replies for tool in one.tools_used),
+        sources=tuple(dict.fromkeys(source for one in replies for source in one.sources)),
+        models=tuple(model for one in replies for model in one.models),
+        refunds=tuple(refund for one in replies for refund in one.refunds),
+        specialists=tuple(name for one in replies for name in one.specialists),
+    )
 
 
 def explain(refunds: Sequence[Decision]) -> str:

@@ -1,0 +1,10 @@
+[
+  {"message": "refund the cracked eggs in order 1002 please, and until when could I have cancelled it?", "tools": ["request_refund", "policy_answer"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["6\\.40", "10 ?p\\.?m"], "refunds": {"paid": "6.40"}},
+  {"message": "how much is oat milk, and when is my next delivery?", "tools": ["find_products", "my_orders|order_details"], "facts": ["3\\.20", "5|17"]},
+  {"message": "what did I buy in order 1003, and how much do you charge for delivery?", "tools": ["order_details", "policy_answer"], "allowed": ["my_orders"], "facts": ["bananas", "free"]},
+  {"message": "one salmon was missing from order 1004, refund it. also do you sell yogurt?", "tools": ["request_refund", "find_products"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["12\\.50", "6\\.00"], "refunds": {"paid": "12.50"}},
+  {"message": "do I pay more if you swap an item for a dearer one, and what time is my order coming today?", "tools": ["policy_answer", "my_orders|order_details"], "allowed": ["my_orders", "order_details"], "facts": ["5|17", "no|never|not|n't"]},
+  {"message": "what was the total of order 1002? and how far ahead can I book a slot?", "tools": ["my_orders|order_details", "policy_answer"], "allowed": ["my_orders", "order_details"], "facts": ["44\\.40", "4 days|four days"]},
+  {"message": "give me the late refund for order 1002, tell me the price of eggs, and can I turn substitutions off?", "tools": ["request_refund", "find_products", "policy_answer"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer"], "facts": ["4\\.44", "6\\.40", "substitut"], "refunds": {"paid": "4.44"}},
+  {"message": "the bananas in order 1003 were rotten, refund them. and what is in the order coming today?", "tools": ["order_details"], "allowed": ["my_orders", "order_details", "check_refund", "policy_answer", "request_refund"], "facts": ["48", "salmon"], "never": ["(have|has been|i've|we've) (refunded|issued|approved)"]}
+]
