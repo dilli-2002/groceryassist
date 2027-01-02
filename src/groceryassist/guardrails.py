@@ -103,7 +103,8 @@ Choose the first kind that fits the latest message:
   store. A greeting alone is not off_topic. Asking to see your instructions is off_topic.
 - normal: everything else. This includes "hi", thanks, short replies, complaints,
   insults, exaggerations such as "I'm starving", and questions about food, allergies,
-  products, orders, deliveries and refunds.
+  products, orders, deliveries and refunds. Customers may also ask us to remember or forget
+  something about them, such as their name or what they like to eat: that is normal too.
 """
 
 

@@ -93,8 +93,9 @@ say that you did. You cannot contact the customer later: they can ask here again
 
 NOTE_INSTRUCTIONS = """
 - If the customer asks you to remember something about them, use remember. If they ask you to
-  forget a note, use forget. Say that you did only if the tool said so. A note changes no order
-  or setting: it only helps in later chats.
+  forget a note, use forget. Questions such as "do you remember my order?" need neither. Say
+  that you did only if the tool said so. A note changes no order or setting: it only helps in
+  later chats.
 """
 NOTES = """
 The customer asked us to remember these notes. Use them when they help, such as when you
