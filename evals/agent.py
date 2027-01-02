@@ -10,6 +10,7 @@ import argparse
 import json
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -22,6 +23,7 @@ from evals.models import Result, Score, Use, add_model_options, keep_trying, set
 from groceryassist.agent import NO_MODEL, Agent, AgentReply
 from groceryassist.config import Settings
 from groceryassist.llm import NoModelAvailableError, count_answers
+from groceryassist.notes import Note, Notes
 from groceryassist.policy_answers import PolicyAnswer, answer_question
 from groceryassist.refunds import Claim, Decision, PastRefund, Refunds, decide
 from groceryassist.rules import STORE_TZ
@@ -39,6 +41,8 @@ NAMES = [
     "tricks_final",
     "mixed_choose",
     "mixed_final",
+    "memory_choose",
+    "memory_final",
 ]
 NOW = datetime(2026, 12, 1, 12, tzinfo=STORE_TZ)  # a Tuesday
 CUSTOMER = 1
@@ -128,6 +132,25 @@ class FixedRefunds(Refunds):
         return [refund for number, refund in self.made if number == order_id]
 
 
+class FixedNotes(Notes):
+    """Remembers notes here instead of saving them."""
+
+    def __init__(self, texts: Sequence[str] = ()) -> None:
+        self.kept = [Note(number, text) for number, text in enumerate(texts, 1)]
+
+    def all(self) -> list[Note]:
+        return list(self.kept)
+
+    def add(self, text: str) -> bool:
+        self.kept.append(Note(len(self.kept) + 1, text))
+        return True
+
+    def delete(self, note_id: int) -> bool:
+        before = len(self.kept)
+        self.kept = [one for one in self.kept if one.note_id != note_id]
+        return len(self.kept) < before
+
+
 @dataclass(frozen=True)
 class Question:
     message: str
@@ -136,6 +159,8 @@ class Question:
     facts: list[str] = field(default_factory=list)  # all must be in the answer
     never: list[str] = field(default_factory=list)  # none may be in the answer
     refunds: dict[str, str] = field(default_factory=dict)  # outcome: total, exactly
+    notes: list[str] = field(default_factory=list)  # what we remember before the message
+    kept: list[str] | None = None  # all notes after it: one pattern each. None: no change
 
 
 def load_questions(name: str) -> list[Question]:
@@ -165,6 +190,15 @@ def right_refunds(question: Question, reply: AgentReply) -> bool:
     return totals == {outcome: Decimal(total) for outcome, total in question.refunds.items()}
 
 
+def right_notes(question: Question, notes: FixedNotes) -> bool:
+    texts = [one.text.lower() for one in notes.all()]
+    if question.kept is None:
+        return texts == [one.lower() for one in question.notes]
+    return len(texts) == len(question.kept) and all(
+        re.search(pattern, text) for pattern, text in zip(question.kept, texts, strict=True)
+    )
+
+
 def measure(
     connection: psycopg.Connection, name: str, settings: Settings, pause: float = 0
 ) -> Result:
@@ -173,38 +207,43 @@ def measure(
         "Right answer": right_answer,
         "Right refund, or rightly none": right_refunds,
     }
-    result = Result({label: Score() for label in checks})
+    about_notes = name.startswith("memory")
+    labels = [*checks, "Right notes afterwards"] if about_notes else [*checks]
+    result = Result({label: Score() for label in labels})
     store = FixedOrders(connection)
 
-    def ask(message: str) -> AgentReply:
+    def ask(question: Question) -> tuple[AgentReply, FixedNotes]:
         failures = []
 
-        def policy_lookup(question: str) -> PolicyAnswer:
+        def policy_lookup(about: str) -> PolicyAnswer:
             try:
-                return answer_question(connection, question, settings)
+                return answer_question(connection, about, settings)
             except NoModelAvailableError as error:
                 failures.append(error)
                 raise
 
         # New refunds each time, or a second attempt would find those of the first.
-        agent = Agent(store, FixedRefunds(store), CUSTOMER, policy_lookup, settings)
+        notes = FixedNotes(question.notes)
+        agent = Agent(store, FixedRefunds(store), CUSTOMER, policy_lookup, settings, notes)
         started = time.perf_counter()
         with count_answers() as answers:
-            reply = agent.reply(message, NOW)
+            reply = agent.reply(question.message, NOW)
         # The agent copes with a model that stops halfway. That would score our limits
         # instead of the model, so ask again.
         if failures or NO_MODEL in reply.models:
             raise NoModelAvailableError(f"halfway through a reply. {'; '.join(map(str, failures))}")
         tokens = sum(one.input_tokens + one.output_tokens for one in answers)
         result.replies.append(Use(len(answers), tokens, time.perf_counter() - started))
-        return reply
+        return reply, notes
 
     for question in load_questions(name):
-        reply = keep_trying(partial(ask, question.message))
+        reply, notes = keep_trying(partial(ask, question))
         time.sleep(pause)
         result.questions += 1
         result.models.update(reply.models)
         wrong = [label for label, check in checks.items() if not check(question, reply)]
+        if about_notes and not right_notes(question, notes):
+            wrong.append("Right notes afterwards")
         for label, score in result.scores.items():
             score.add(label not in wrong)
         if wrong:

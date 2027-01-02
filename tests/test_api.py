@@ -28,6 +28,7 @@ from groceryassist.api import (
 )
 from groceryassist.config import Settings
 from groceryassist.llm import Message, NoModelAvailableError
+from groceryassist.notes import Notes
 from groceryassist.refunds import Claim, Decision, Refunds
 from tests.database import add_small_store, alembic_config, temporary_database
 from tests.fakes import MemoryChats, MemoryLimiter, NoAccounts
@@ -45,8 +46,9 @@ class FakeAgent:
 
     asked: list[tuple[int, str, list[Message]]] = []
 
-    def __init__(self, customer_id: int) -> None:
+    def __init__(self, customer_id: int, notes: Notes) -> None:
         self.customer_id = customer_id
+        self.notes = notes
 
     def reply(
         self, message: str, history: Sequence[Message], on_progress: OnProgress | None = None
@@ -60,12 +62,15 @@ class FakeAgent:
             on_progress(Progress("tool", "my_orders"))
             on_progress(Progress("text", "You\nsaid"))
         made = (Decision("paid", "", Decimal("6.40"), 1000001),) if "refund" in message else ()
-        return AgentReply(f"You said {message}", (), ("Refunds: Rule",), ("fake",), made)
+        remembered = (message,) if "remember" in message and self.notes.add(message) else ()
+        return AgentReply(
+            f"You said {message}", (), ("Refunds: Rule",), ("fake",), made, remembered=remembered
+        )
 
 
 @contextmanager
-def open_fake_agent(_: Settings, customer_id: int) -> Iterator[Agent]:
-    yield cast(Agent, FakeAgent(customer_id))
+def open_fake_agent(_: Settings, customer_id: int, notes: Notes) -> Iterator[Agent]:
+    yield cast(Agent, FakeAgent(customer_id, notes))
 
 
 def make_settings(**changes: Any) -> Settings:
@@ -89,8 +94,10 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app(make_settings(), open_fake_agent))
 
 
-def signed(subject: str, secret: str = SECRET, lasts: timedelta = SIGN_IN_LASTS) -> dict[str, str]:
-    claims = {"sub": subject, "exp": datetime.now(UTC) + lasts}
+def signed(
+    subject: str, secret: str = SECRET, lasts: timedelta = SIGN_IN_LASTS, visit: str = ""
+) -> dict[str, str]:
+    claims = {"sub": subject, "exp": datetime.now(UTC) + lasts, "visit": visit}
     return {"Authorization": f"Bearer {jwt.encode(claims, secret, algorithm='HS256')}"}
 
 
@@ -106,6 +113,7 @@ def test_chat_returns_the_reply_sources_and_refunds(client: TestClient) -> None:
         "reply": "You said refund my eggs",
         "sources": ["Refunds: Rule"],
         "refunds": [{"refund_id": 1000001, "amount": "6.40", "status": "paid"}],
+        "remembered": [],
     }
     assert FakeAgent.asked == [(1, "refund my eggs", [])]
 
@@ -155,7 +163,9 @@ def test_bad_messages_are_refused(client: TestClient, body: object) -> None:
 
 
 UNSIGNED = jwt.encode({"sub": "1", "exp": 9999999999}, "", algorithm="none")
-NO_EXPIRY = jwt.encode({"sub": "1"}, SECRET, algorithm="HS256")
+NO_EXPIRY = jwt.encode({"sub": "1", "visit": ""}, SECRET, algorithm="HS256")
+# Before notes existed. It does not say if this is a demo, where strangers share customers.
+OLD = jwt.encode({"sub": "1", "exp": 9999999999, "demo": True}, SECRET, algorithm="HS256")
 
 
 @pytest.mark.parametrize(
@@ -165,6 +175,7 @@ NO_EXPIRY = jwt.encode({"sub": "1"}, SECRET, algorithm="HS256")
         {"Authorization": "Bearer nonsense"},
         {"Authorization": f"Bearer {UNSIGNED}"},
         {"Authorization": f"Bearer {NO_EXPIRY}"},
+        {"Authorization": f"Bearer {OLD}"},
         signed("1", SECRET[::-1]),
         signed("1", lasts=timedelta(seconds=-1)),
     ],
@@ -292,15 +303,11 @@ def test_no_demo_unless_it_is_switched_on(client: TestClient) -> None:
 
 
 def test_demo_visitors_share_one_limit_for_each_address(client: TestClient) -> None:
-    def demo(customer_id: str) -> dict[str, str]:
-        claims = {"sub": customer_id, "exp": datetime.now(UTC) + SIGN_IN_LASTS, "demo": True}
-        return {"Authorization": f"Bearer {jwt.encode(claims, SECRET, algorithm='HS256')}"}
-
     hello = {"message": "hi"}
     for number in range(MESSAGES_PER_HOUR):
-        who = demo(str(1 + number % 2))
+        who = signed(str(1 + number % 2), visit=str(number))
         assert client.post("/v1/chat", json=hello, headers=who).status_code == 200
-    assert client.post("/v1/chat", json=hello, headers=demo("3")).status_code == 429
+    assert client.post("/v1/chat", json=hello, headers=signed("3", visit="new")).status_code == 429
     # Real customers are not held up by the demo.
     assert client.post("/v1/chat", json=hello, headers=ONE).status_code == 200
 
@@ -317,7 +324,7 @@ def real(database_url: str) -> Iterator[TestClient]:
     """The API with a real database, but still a made-up agent."""
     with psycopg.connect(database_url, autocommit=True) as owner:
         add_small_store(owner, datetime.now(UTC))
-        owner.execute("TRUNCATE chats, recent_uses, accounts")
+        owner.execute("TRUNCATE chats, recent_uses, accounts, notes")
         for email in ("a@example.com", "b@example.com"):
             save_account(owner, email, CUSTOMER_PASSWORD, "customer")
         save_account(owner, STAFF_EMAIL, STAFF_PASSWORD, "staff")
@@ -487,3 +494,51 @@ def test_the_visitors_address_comes_from_the_header_we_trust(
         return api.find_address(request, header)
 
     assert TestClient(app).get("/", headers=sent).json() == expected
+
+
+def notes_of(client: TestClient, who: dict[str, str] | None) -> list[str]:
+    return [one["text"] for one in client.get("/v1/notes", headers=who).json()]
+
+
+@pytest.mark.integration
+def test_customers_see_and_delete_only_their_own_notes(real: TestClient) -> None:
+    one = sign_in(real, "a@example.com", CUSTOMER_PASSWORD)
+    two = sign_in(real, "b@example.com", CUSTOMER_PASSWORD)
+    for message in ("remember I am vegetarian", "remember I like tea"):
+        reply = real.post("/v1/chat", json={"message": message}, headers=one).json()
+        assert reply["remembered"] == [message]
+    assert notes_of(real, one) == ["remember I am vegetarian", "remember I like tea"]
+    assert notes_of(real, two) == []
+
+    [first, _] = real.get("/v1/notes", headers=one).json()
+    path = f"/v1/notes/{first['note_id']}"
+    assert real.delete(path, headers=two).status_code == 404
+    real.delete("/v1/notes", headers=two)
+    assert len(notes_of(real, one)) == 2
+    assert real.delete(path, headers=one).status_code == 204
+    assert notes_of(real, one) == ["remember I like tea"]
+    assert real.delete("/v1/notes", headers=one).status_code == 204
+    assert notes_of(real, one) == []
+
+
+@pytest.mark.integration
+def test_demo_visitors_do_not_share_notes(real: TestClient, database_url: str) -> None:
+    """They can get the same customer, and a real customer may have that number too."""
+    first, second = (
+        {"Authorization": f"Bearer {real.post('/v1/demo').json()['access_token']}"}
+        for _ in range(2)
+    )
+    real.post("/v1/chat", json={"message": "remember I am Ana"}, headers=first)
+    assert notes_of(real, first) == ["remember I am Ana"]
+    assert notes_of(real, second) == []
+    assert notes_of(real, sign_in(real, "a@example.com", CUSTOMER_PASSWORD)) == []
+    with psycopg.connect(database_url) as owner:
+        [(left,)] = owner.execute("SELECT expires_at - now() FROM notes").fetchall()
+    assert left <= SIGN_IN_LASTS
+
+
+def test_notes_need_a_customer(client: TestClient) -> None:
+    for method in ("GET", "DELETE"):
+        assert client.request(method, "/v1/notes").status_code == 401
+        assert client.request(method, "/v1/notes", headers=STAFF).status_code == 403
+    assert client.delete("/v1/notes/1", headers=STAFF).status_code == 403

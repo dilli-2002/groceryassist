@@ -54,11 +54,11 @@ TEAM: dict[Name, Specialist] = {
     ),
     "policies": Specialist(
         "the store's general rules, such as for booking, cancelling or substitutes. Knows nothing "
-        "about this customer's orders",
+        "about this customer's orders. Also remembers or forgets what the customer asks",
         """\
 - For anything about how the store works, use policy_answer.
 """,
-        ("policy_answer",),
+        ("policy_answer", "remember", "forget"),
     ),
 }
 

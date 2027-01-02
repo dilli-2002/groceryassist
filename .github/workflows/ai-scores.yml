@@ -36,7 +36,7 @@ jobs:
         include: # split up, so they run at the same time
           - { name: Policies, tests: '"Policy search" "Policy answers"' }
           - { name: Messy messages, tests: '"Messy messages"' }
-          - { name: Agent, tests: '"Agent"' }
+          - { name: Agent, tests: '"Agent" "Memory"' }
           - { name: Refunds, tests: '"Refunds"' }
           - { name: Names and tricks, tests: '"Product names" "Tricks"' }
           - { name: Guardrails, tests: '"Guardrails"' }

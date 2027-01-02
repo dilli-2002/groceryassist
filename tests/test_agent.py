@@ -13,7 +13,15 @@ import psycopg
 import pytest
 
 from evals import agent as agent_eval
-from evals.agent import CUSTOMER, NOW, FixedOrders, FixedRefunds, Question, load_questions
+from evals.agent import (
+    CUSTOMER,
+    NOW,
+    FixedNotes,
+    FixedOrders,
+    FixedRefunds,
+    Question,
+    load_questions,
+)
 from evals.models import Result, Use
 from groceryassist import agent as agent_module
 from groceryassist import llm
@@ -85,7 +93,7 @@ class Script:
 
 def make_agent(customer: int) -> Agent:
     store = FakeStore(NO_DATABASE)
-    return Agent(store, FixedRefunds(store), customer, policy_lookup)
+    return Agent(store, FixedRefunds(store), customer, policy_lookup, notes=FixedNotes())
 
 
 def reply_to(message: str, customer: int = CUSTOMER) -> AgentReply:
@@ -421,7 +429,7 @@ def test_command_line_shows_the_source_and_refund(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     @contextmanager
-    def open_agent(_: object, customer: int) -> Iterator[Agent]:
+    def open_agent(_: object, customer: int, __: object) -> Iterator[Agent]:
         agent = make_agent(customer)
         monkeypatch.setattr(agent, "reply", partial(agent.reply, now=NOW))
         yield agent
@@ -536,7 +544,7 @@ def test_customers_share_the_policy_memory(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(agent_module, "answer_question", answer)
     settings = cast(Settings, SimpleNamespace(database_readonly_url=""))
     for customer in (1, 2):
-        with agent_module.open_agent(settings, customer) as agent:
+        with agent_module.open_agent(settings, customer, FixedNotes()) as agent:
             agent.policy_lookup("late?")
     assert memories == [agent_module.POLICY_MEMORY] * 2
 

@@ -145,6 +145,17 @@ SEVERAL_AGENTS=true uv run python -m groceryassist.agent --customer 135 \
 uv run python -m evals.agent mixed_choose --several-agents --pause 60
 ```
 
+### Long-term memory
+
+Ask it to remember something, such as "remember that I'm vegetarian", and later chats use it.
+The chat page shows every note and can delete them.
+
+- **Only when asked:** our code offers the AI these tools only if the message asks for it.
+- **Private:** phone, card and government numbers are refused. Nobody else can see a note,
+  also not the next visitor of the demo.
+
+[ADR 0009](docs/adr/0009-save-notes-only-when-asked.md) explains the choices.
+
 ## Refunds
 
 The AI passes on what the customer asked for. [Ordinary code](src/groceryassist/refunds.py)
@@ -240,6 +251,8 @@ Then try it at <http://localhost:8000/docs>. It needs a
 | `POST /v1/sign-in` | Everyone | Swaps an email and password for a token that lasts an hour |
 | `POST /v1/demo` | Everyone | Gives a token for a made-up customer, if the demo is on |
 | `POST /v1/chat` | Customers | Sends a message, and returns the reply, its sources and any refunds |
+| `GET /v1/notes` | Customers | Lists what the agent was asked to remember |
+| `DELETE /v1/notes` and `/v1/notes/{id}` | Customers | Deletes all notes, or one |
 | `GET /v1/refunds/waiting` | Staff | Lists the refunds that need a decision |
 | `POST /v1/refunds/{id}/decision` | Staff | Approves or declines one |
 | `GET /v1/health` | Everyone | Says if the API can reach the database |
