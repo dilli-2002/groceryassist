@@ -1,0 +1,7 @@
+# Leave out everything, then allow only what this image needs.
+*
+!pyproject.toml
+!uv.lock
+!src
+!data_pipeline
+**/__pycache__

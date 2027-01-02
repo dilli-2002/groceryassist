@@ -1393,6 +1393,10 @@ dev = [
     { name = "ruff" },
     { name = "types-pyyaml" },
 ]
+loader = [
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic-settings" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1431,6 +1435,10 @@ dev = [
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "ruff", specifier = ">=0.17.8" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261230" },
+]
+loader = [
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
+    { name = "pydantic-settings", specifier = ">=2.16.4" },
 ]
 
 [[package]]

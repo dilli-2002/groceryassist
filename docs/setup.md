@@ -371,3 +371,78 @@ After 15 quiet minutes the app sleeps, and the next visitor waits one or two min
 stops nightly jobs after 60 days without changes to the repository, and sends an email first.
 
 **Check:** the address that Render shows opens the chat page, and "Try the demo" answers.
+
+## 19. Load store files with AWS
+
+Optional. This creates the S3 → Lambda → Postgres part, and removes it again. You need an AWS
+account on the **Free plan**. AWS says that most new customers need no card, but it may ask.
+Never upgrade the plan, and do not use the root user for this.
+
+Install [Terraform](https://developer.hashicorp.com/terraform/install) and the
+[AWS command line](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
+and sign in. AWS picks the region of a free account from your address. If it is not Sydney
+(`ap-southeast-2`), add `region = "..."` to the file below.
+
+1. **Your email**, for the alerts:
+
+   ```bash
+   cd infra
+   echo 'email = "you@example.com"' > terraform.tfvars   # Git ignores this file
+   terraform init
+   ```
+
+2. **The budget alert first**, then the place for the program:
+
+   ```bash
+   terraform apply -target=aws_budgets_budget.one_dollar
+   terraform apply -target=aws_ecr_repository.loader
+   ```
+
+3. **The program.** Build it and push it:
+
+   ```bash
+   REPOSITORY=$(terraform output -raw repository)
+   aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY%%/*}"
+   docker build -f Dockerfile --provenance=false -t "$REPOSITORY:1" ..
+   docker push "$REPOSITORY:1"
+   ```
+
+4. **The database address.** This reads it from `.env.hosted`, so it does not stay in the
+   terminal's history:
+
+   ```bash
+   aws ssm put-parameter --name /groceryassist/database-url --type SecureString \
+     --value "$(grep '^DATABASE_URL=' ../.env.hosted | cut -d= -f2-)"
+   ```
+
+5. **Everything else.** Confirm the email that AWS sends you afterwards:
+
+   ```bash
+   terraform apply
+   ```
+
+Now load a file. This replaces the store of the live demo with new made-up orders:
+
+```bash
+cd ..
+uv run python -m data_pipeline.generate --as-of "$(date +%F)" --out data/raw
+python3 -m zipfile -c store.zip data/raw/*.csv
+aws s3 cp store.zip "s3://$(terraform -chdir=infra output -raw bucket)/"
+aws logs tail /aws/lambda/groceryassist-loader --follow
+```
+
+**Check:** the log ends with `step finished`.
+
+**When you are done**, remove everything:
+
+```bash
+aws ssm delete-parameter --name /groceryassist/database-url
+terraform -chdir=infra destroy
+```
+
+Without an account you can still check the code. The tests use a made-up AWS:
+
+```bash
+terraform -chdir=infra init -backend=false
+terraform -chdir=infra test
+```

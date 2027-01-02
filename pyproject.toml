@@ -45,6 +45,10 @@ filterwarnings = ["ignore:.*using the `ReadOnly` qualifier:UserWarning"]  # from
 markers = ["integration: needs the Docker database running"]
 
 [dependency-groups]
+loader = [ # for AWS Lambda, see infra/Dockerfile
+    "psycopg[binary]>=3.3.11",
+    "pydantic-settings>=2.16.4",
+]
 dbt = [
     "dbt-core>=1.12.8",
     "dbt-postgres>=1.11.0",
@@ -100,7 +104,7 @@ module = "airflow.*" # installed separately, see docs/setup.md
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "onnxruntime.*" # it comes without types
+module = ["boto3.*", "onnxruntime.*"] # without types, or only on AWS
 ignore_missing_imports = true
 
 [tool.alembic]

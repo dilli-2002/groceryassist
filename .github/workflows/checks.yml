@@ -87,3 +87,24 @@ jobs:
       - run: curl --fail --silent --show-error http://127.0.0.1:8000/v1/health
       - if: failure()
         run: docker compose --profile app logs
+
+  cloud:
+    name: AWS code
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Runs Terraform without installing it. It gets no AWS account: the tests make one up.
+      TERRAFORM: >-
+        docker run --rm -v ./infra:/infra -w /infra
+        hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: $TERRAFORM fmt -check -diff -recursive
+      - run: $TERRAFORM init -backend=false -lockfile=readonly
+      - run: $TERRAFORM validate
+      - run: $TERRAFORM test
+      - run: docker build -f infra/Dockerfile --provenance=false -t loader .
+      # Fails if a package that the loader needs is missing from its image.
+      - run: docker run --rm --entrypoint python loader -c "import boto3, data_pipeline.cloud"
