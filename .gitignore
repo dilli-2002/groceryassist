@@ -21,6 +21,7 @@ htmlcov/
 # Frontend, Terraform, logs, editors
 node_modules/
 .terraform/
+*.tfvars
 *.tfstate
 *.tfstate.*
 *.log

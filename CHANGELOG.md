@@ -16,6 +16,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - "Try the demo" signs visitors in as a made-up customer
+- A live demo: <https://groceryassist.onrender.com>
+- Terraform code for AWS: a store file in S3 is checked and loaded by Lambda
 - Everything to put the demo online for free: [the setup guide](docs/setup.md#18-put-the-demo-online)
 
 ## [0.1.0] - 2026-12-27

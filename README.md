@@ -2,6 +2,10 @@
 
 An AI customer support agent for a **fictional** online grocery store.
 
+**[Try the live demo](https://groceryassist.onrender.com)**: click "Try the demo", no account
+needed. It runs on free hosting and sleeps when nobody uses it, so the first visit can take
+one or two minutes.
+
 **Status:** [the agent](#the-agent) answers questions about policies, orders and
 products, and requests [refunds](#refunds), from the command line or a
 [web API](#the-web-api). Other AI apps can use its lookups through an
@@ -19,7 +23,7 @@ and [monitoring](#monitoring).
 - Refund under $50 by the rules; $50 or more needs human approval
 
 Planned: change delivery slots, predict late deliveries, tag complaints, hand hard cases to
-a person, and run in the cloud. The [changelog](CHANGELOG.md) lists what each version has.
+a person. The [changelog](CHANGELOG.md) lists what each version has.
 
 ## Data pipeline
 
@@ -396,6 +400,23 @@ cost. Replies from one chat are grouped. [Turn it on](docs/setup.md#17-turn-on-m
 - **Cost if paid:** we only use free limits, so the cost is what the same tokens would cost
   at the [list prices](src/groceryassist/prices.py).
 - **Tested for real:** GitHub starts a Langfuse of its own, sends a reply and reads it back.
+
+## In the cloud
+
+| Part | Where | Set up by |
+|---|---|---|
+| Live demo | Render and Neon | [`render.yaml`](render.yaml) |
+| New orders every night | GitHub Actions | [`live-demo.yml`](.github/workflows/live-demo.yml) |
+| Loading store files: S3 → Lambda → Postgres | AWS | [Terraform](infra/main.tf) |
+
+The AWS part is written and tested, but not running: see
+[ADR 0007](docs/adr/0007-keep-the-demo-on-render-and-the-pipeline-on-aws.md).
+
+- **Nothing is always on.** While it waits, only storing the program costs a few cents a month.
+  A $1 budget alert comes first.
+- **Least privilege:** the loader can read the files, read one password and write its own log.
+- **The same checks as at home:** a file with too many bad rows changes nothing, and sends an
+  email.
 
 ## Docs
 
